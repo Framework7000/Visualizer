@@ -286,3 +286,4 @@ html, body, #root { background: var(--cx-page); }
 }
 @media (max-width: 760px) { .files-page-container [class*='toolbar'], .files-page-container [class*='search-row'] { flex-wrap: wrap; } }
 @media (max-height: 760px) and (min-width: 941px) { .cx-home { gap: 24px; padding: 20px 32px; } .cx-demo .cx-bars { height: 176px; } .cx-demo-code { border-width: 8px 0; } .cx-demo-stage { padding: 10px 14px; } .cx-places a { padding: 13px 18px; } .cx-places p { font-size: 13px; } }
+.cx-name > div { display: flex; justify-content: flex-end; gap: 6px; padding: 12px; } .cx-name button { width: auto; }

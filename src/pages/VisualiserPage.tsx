@@ -49,6 +49,7 @@ export default function VisualiserPage() {
   const [busy, setBusy] = useState<string | null>(null)
   const [menu, setMenu] = useState(false)
   const [toast, setToast] = useState('')
+  const [naming, setNaming] = useState<string | null>(null)
   const [pane, setPane] = useState<'code' | 'watch'>('code')
   const editor = useRef<EditorHandle>(null)
   const job = useRef(0)
@@ -134,9 +135,11 @@ export default function VisualiserPage() {
     }
   }
 
-  function save() {
-    const name = window.prompt('Name this program', title.replace(/\.py$/, ''))?.trim()
+  function save(e: React.FormEvent) {
+    e.preventDefault()
+    const name = (naming ?? '').trim().replace(/\.py$/, '')
     if (!name) return
+    setNaming(null)
     saveFile(`${name}.py`, mode, code, STARTER_FILES)
     setTitle(name)
     setToast('Saved to your Files')
@@ -167,7 +170,7 @@ export default function VisualiserPage() {
           )}
         </div>
         <div className="cx-tools-right">
-          <button className="cx-text-btn" onClick={save}>Save</button>
+          <button className="cx-text-btn" onClick={() => setNaming(title)}>Save</button>
           <button className="cx-text-btn" onClick={share}>Share code</button>
         </div>
         <div className="cx-seg cx-pane-switch" role="group" aria-label="View">
@@ -194,6 +197,14 @@ export default function VisualiserPage() {
           />
         </section>
       </div>
+      {naming !== null && (
+        <div className="cx-find-back" onClick={() => setNaming(null)}>
+          <form className="cx-find cx-name" role="dialog" aria-label="Save program" onSubmit={save} onClick={(e) => e.stopPropagation()}>
+            <input autoFocus value={naming} aria-label="Program name" placeholder="Name this program" onFocus={(e) => e.target.select()} onChange={(e) => setNaming(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setNaming(null)} />
+            <div><button type="button" className="cx-text-btn" onClick={() => setNaming(null)}>Cancel</button><button className="cx-run">Save</button></div>
+          </form>
+        </div>
+      )}
       {toast && <div className="cx-toast" role="status">{toast}</div>}
     </div>
   )

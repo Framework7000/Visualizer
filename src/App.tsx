@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { HashRouter, MemoryRouter, Navigate, Route, Routes } from 'react-router-dom'
 import CommandPalette from './components/CommandPalette'
 import PortalLayout from './components/PortalLayout'
 import ShareModal from './components/ShareModal'
@@ -18,6 +18,8 @@ const WhiteboardPage = lazy(() => import('./pages/WhiteboardPage'))
 const FilesPage = lazy(() => import('./pages/FilesPage'))
 const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage'))
 
+// Preview pages run in a frame that does not keep #/routes, so they route in memory.
+const Router = import.meta.env.MODE === 'preview' ? MemoryRouter : HashRouter
 const isShared = readSharedState() !== null
 
 export default function App() {
@@ -45,7 +47,7 @@ export default function App() {
   const toggleSound = () => setSound((s) => !s)
   return (
     <AuthProvider>
-      <HashRouter>
+      <Router>
         <Suspense fallback={<div className="cx-loading" />}>
           <Routes>
             <Route element={<PortalLayout theme={theme} onToggleTheme={toggleTheme} soundEnabled={sound} onToggleSound={toggleSound} onShare={() => setShareOpen(true)} />}>
@@ -65,7 +67,7 @@ export default function App() {
         </Suspense>
         <CommandPalette isOpen={finder} onClose={() => setFinder(false)} onToggleSound={toggleSound} onToggleTheme={toggleTheme} />
         <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} streak={stats.streak} xp={stats.xp} solved={stats.solved} theme={theme} />
-      </HashRouter>
+      </Router>
     </AuthProvider>
   )
 }
