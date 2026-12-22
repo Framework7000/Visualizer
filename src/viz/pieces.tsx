@@ -7,7 +7,7 @@ import { Access, DictValue, Frame, isDict, TreeNode, TurtleState, Value } from '
 import { layoutTree } from '../python/tree'
 import { Look } from './shapes'
 
-export interface Pointer { name: string; index: number; color: number }
+export interface Pointer { name: string; index: number; color: number; item?: boolean }
 
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1) + '…')
 export const shown = (v: Value, n = 60) => clip(typeof v === 'string' ? v.replace(/^(DataFrame|Series|ndarray): /, '') : formatValue(v), n)
@@ -50,7 +50,7 @@ export function Bars({ name, values, ids, before, accesses, pointers, hot, check
   const bridge = check && compared.length === 2 ? compared : null
   const pointed = new Set(pointers.map((p) => p.index))
   return (
-    <section className={`cx-card cx-bars ${hot ? 'hot' : ''} ${finale ? 'finale' : ''}`} data-var={name}>
+    <section className={`cx-card cx-bars ${hot ? 'hot' : ''} ${finale ? 'finale' : ''} ${pointers.some((p) => p.item) ? 'walk' : ''}`} data-var={name}>
       <header><b>{name}</b><small>array [{n}]</small></header>
       <div className="cx-tubes">
         <div className={`cx-bars-area ${n > 24 ? 'dense' : ''}`}>
@@ -68,7 +68,7 @@ export function Bars({ name, values, ids, before, accesses, pointers, hot, check
               const moved = from < 0 || from === i ? '' : from < i ? 'over' : 'under'
               const kind = touch(accesses, name, i)
               return (
-                <div key={id} className={`cx-bar ${kind} ${moved} ${pointed.has(i) ? 'pointed' : ''}`} style={{ left: `${(i * 100) / n}%`, width: `${100 / n}%`, '--h': hue, '--i': i } as React.CSSProperties}>
+                <div key={id} className={`cx-bar ${kind} ${moved} ${pointed.has(i) ? 'pointed' : ''}`} style={{ width: `${100 / n}%`, '--h': hue, '--i': i } as React.CSSProperties}>
                   {kind === 'write' && !bridge && <em className="cx-tag">{moved ? 'SWAP' : 'SET'}</em>}
                   <span className="cx-bar-value">{shown(v, 7)}</span>
                   <div className={`cx-tube ${v < 0 ? 'minus' : ''}`}><div className="cx-bar-fill" style={{ height: `${low < 0 ? Math.max(2, (Math.abs(v) / range) * 100) : 5 + (v / high) * 95}%` }} />{low < 0 && <i style={{ height: `${v < 0 ? zero - (-v / range) * 100 : zero}%` }} />}</div>

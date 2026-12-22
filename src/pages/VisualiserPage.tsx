@@ -16,6 +16,7 @@ import { addMinutes } from '../lib/progress'
 import { PY_EXAMPLES } from '../python/examples'
 import Editor, { EditorHandle } from '../viz/Editor'
 import { usePlayback } from '../viz/usePlayback'
+import { useAuth } from '../lib/auth'
 import VizPanel from '../viz/VizPanel'
 import { STARTER_FILES } from './FilesPage'
 
@@ -158,7 +159,9 @@ export default function VisualiserPage() {
     return () => window.clearTimeout(t)
   }, [code, mode, shownRun.code, show])
 
+  const { allowed } = useAuth()
   const runNow = useCallback(async () => {
+    if (!allowed()) return
     setPane('watch')
     addMinutes(0.1)
     if (mode !== 'python') {
@@ -181,7 +184,7 @@ export default function VisualiserPage() {
     setBusy(null)
     setShownRun({ code, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python' })
     if (r.frames.length > 1) play()
-  }, [code, mode, play, show])
+  }, [code, mode, play, show, allowed])
 
   function switchMode(m: ModeName) {
     if (m === mode) return
@@ -202,7 +205,7 @@ export default function VisualiserPage() {
   function save(e: React.FormEvent) {
     e.preventDefault()
     const name = (naming ?? '').trim().replace(/\.(py|java)$/, '')
-    if (!name) return
+    if (!name || !allowed()) return
     setNaming(null)
     saveFile(`${name}.${mode === 'java' ? 'java' : 'py'}`, mode, code, STARTER_FILES)
     setTitle(name)

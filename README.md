@@ -10,7 +10,7 @@ Live: https://framework7000.github.io/Visualizer/
 | --- | --- |
 | Studio | Type any Python and play it like a video: variables, bars that slide when they swap, dictionaries, grids, call trees, turtle drawings and charts. Always fits one screen. |
 | Challenges | 30 challenges in 6 topics with automatic checking, hints, stars and XP. |
-| My progress | Real XP, streak, minutes and topics. Saved on the device, and in the account when signed in. |
+| My progress | Real XP, streak, minutes and topics. Saved on the device, and in the account when signed in (needs the server part in `docs/leaders-api.md`). |
 | Web Lab | HTML, CSS and JavaScript with a live preview, plus a small Java practice runner. |
 | Whiteboard, Files, Leaderboard | Plan, save and compare. |
 

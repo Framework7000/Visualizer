@@ -12,7 +12,7 @@ import { Look, looks } from './shapes'
 import { Playback } from './usePlayback'
 
 const KIND: Record<StepKind, string> = {
-  start: 'Ready', assign: 'Store', print: 'Print', check: 'Check', loop: 'Loop', update: 'Do', call: 'Call', return: 'Return', done: 'Done',
+  start: 'Start', assign: 'Store', print: 'Print', check: 'Check', loop: 'Loop', update: 'Do', call: 'Call', return: 'Return', done: 'Done',
 }
 
 interface Props {
@@ -46,11 +46,11 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
     }
     return most <= 9
   }, [frames, hasTurtle, tree, images])
-  const move = Math.min(0.5, (stepMs / 1000) * 0.7)
+  const move = Math.min(0.62, (stepMs / 1000) * 0.74)
   useFlyingValues(root, frame, index, playing, move)
 
   return (
-    <MotionConfig reducedMotion="user" transition={{ type: 'spring', duration: move, bounce: 0.18 }}>
+    <MotionConfig reducedMotion="user" transition={{ type: 'spring', duration: move, bounce: 0.1 }}>
       <div className="cx-viz" ref={root} style={{ '--move': `${move}s` } as React.CSSProperties}>
         <Narration frame={busy ? undefined : frame} index={index} />
         <div className="cx-stage">
@@ -64,9 +64,23 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
             </FitBox>
           )}
         </div>
-        <Output lines={frame?.output ?? []} />
+        <Output lines={frame?.output ?? []} fresh={frame?.kind === 'print'} />
         <PlayerBar playback={playback} total={frames.length} />
       </div>
+    </MotionConfig>
+  )
+}
+
+// The picture alone, for the moving demos on the home page.
+export function ShowStage({ frames, tree, index }: { frames: Frame[]; tree: TreeNode[]; index: number }) {
+  const ids = useMemo(() => trackIds(frames), [frames])
+  const look = useMemo(() => looks(frames), [frames])
+  const frame = frames[index]
+  return (
+    <MotionConfig reducedMotion="user" transition={{ type: 'spring', duration: 0.38, bounce: 0.18 }}>
+      <FitBox watch={index} resetKey={frames} roomy={false}>
+        <Stage frame={frame} prev={frames[index - 1]} before={ids[index - 1] ?? {}} frames={frames} index={index} look={look} roomy={false} ids={ids[index] ?? {}} tree={tree} hasTurtle={frames.some((f) => f.turtle)} images={[]} last={index === frames.length - 1} />
+      </FitBox>
     </MotionConfig>
   )
 }
@@ -127,7 +141,10 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
     if (v.length < 2) return []
     const touched = new Set(frame.accesses.map((a) => a.name))
     if (flat.length > 1 && touched.size > 0 && !touched.has(name)) return []
-    return names.map((n, color) => ({ name: n, index: frame.vars[n] as number, color })).filter((p) => p.index >= 0 && p.index < v.length)
+    // "for n in numbers": n rides along under the item it stands for.
+    const l = frame.loop
+    const ride = l?.over === name && l.item && !last && frame.vars[l.item] !== undefined && formatValue(frame.vars[l.item]) === formatValue(v[l.round - 1] ?? null) ? [{ name: l.item, index: l.round - 1, color: 1, item: true }] : []
+    return [...ride, ...names.filter((n) => n !== l?.item || !ride.length).map((n) => ({ n, color: names.indexOf(n) })).map(({ n, color }) => ({ name: n, index: frame.vars[n] as number, color })).filter((p) => p.index >= 0 && p.index < v.length)]
   }
   const color = (n: string) => (names.includes(n) && flat.length ? names.indexOf(n) : null)
   const grids = lists.filter(([n, v]) => shape(n) === 'grid' && v.length > 0)
@@ -142,7 +159,7 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
         return shape(name) === 'bars' && !tight ? <Bars key={name} look={look[name]} values={v as number[]} {...p} /> : <Chips key={name} values={v} lights={shape(name) === 'lights'} {...p} />
       })
   if (nothing) {
-    return <div className="cx-nothing"><Boxes /><span>{frame.kind === 'done' ? 'No variables in this program' : 'Variables will appear here'}</span></div>
+    return <div className="cx-nothing"><Boxes /><span>{frame.kind === 'done' ? 'This program only prints, see Output' : 'Press play. The animation runs here.'}</span></div>
   }
   return (
     <>
@@ -187,15 +204,15 @@ function Boxes() {
   )
 }
 
-function Output({ lines }: { lines: string[] }) {
+function Output({ lines, fresh }: { lines: string[]; fresh: boolean }) {
   const body = useRef<HTMLDivElement>(null)
   useEffect(() => { body.current?.scrollTo({ top: body.current.scrollHeight, behavior: 'smooth' }) }, [lines.length])
   const from = Math.max(0, lines.length - 200)
   return (
-    <div className="cx-out">
-      <header><i /><i /><i /><span>Output</span></header>
+    <div className={`cx-out ${fresh ? 'fresh' : ''}`}>
+      <div className="cx-out-line"><span>Output</span></div>
       <div className="cx-out-body" ref={body} tabIndex={0} aria-label="Program output">
-        {lines.length === 0 ? <span className="dim"><b /></span> : lines.slice(from).map((l, i) => <div key={from + i}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
+        {lines.length === 0 ? <span className="dim"><b />Nothing printed yet</span> : lines.slice(from).map((l, i) => <div key={from + i} className={fresh && from + i === lines.length - 1 ? 'new' : ''}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
       </div>
     </div>
   )

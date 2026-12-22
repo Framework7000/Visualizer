@@ -1,3 +1,4 @@
+import { useAuth } from '../lib/auth'
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 
@@ -456,7 +457,9 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
 }
 
   // Execute Web Dev Preview with Compilation Loading Animation
+  const { allowed } = useAuth()
   function handleRun() {
+    if (!allowed()) return
     setRunning(true)
     setHasRun(true)
     setCompilingMessage(wbMode === 'javagui' ? 'Running…' : 'Building HTML/CSS/JS Application…')

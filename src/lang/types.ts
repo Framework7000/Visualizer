@@ -64,7 +64,7 @@ export interface Frame {
   changed?: string[] // variables given a new value in this step
   check?: { text: string; ok: boolean } // a rule with its real values filled in, e.g. "8 > 1"
   decimals?: string[] // variables holding a decimal number, like 87.0
-  loop?: { round: number; total: number } // which trip around a for-loop this is
+  loop?: { round: number; total: number; over?: string; item?: string } // which trip around a for-loop this is
 }
 
 // A single call in the recursion tree (built from call/return trace events).

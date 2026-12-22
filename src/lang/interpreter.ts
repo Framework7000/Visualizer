@@ -67,7 +67,7 @@ class Interpreter {
   private steps = 0
   private note = ''
   private line = 0
-  private loop: { round: number; total: number } | undefined
+  private loop: Frame['loop']
   private retVal: Value = null
   private retDecimal = false
   private record: boolean
@@ -376,7 +376,7 @@ class Interpreter {
     for (let i = 0; i < items.length; i++) {
       this.tick()
       this.line = stmt.line
-      this.loop = { round: i + 1, total: items.length }
+      this.loop = { round: i + 1, total: items.length, ...(listName && stmt.vars.length === 1 ? { over: listName, item: stmt.vars[0] } : {}) }
       if (stmt.vars.length === 1) this.store({ kind: 'name', name: stmt.vars[0] }, items[i], allDecimal || !Number.isInteger(items[i]))
       else this.store({ kind: 'tuple', items: stmt.vars.map((name) => ({ kind: 'name', name })) }, items[i])
       if (listName) this.pending.push({ name: listName, index: i, kind: 'read' })

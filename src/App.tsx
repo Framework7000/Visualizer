@@ -5,7 +5,9 @@ import { Cap } from './components/Logo'
 import PortalLayout from './components/PortalLayout'
 import ShareModal from './components/ShareModal'
 import { soundSynth } from './lib/audio'
-import { AuthProvider } from './lib/auth'
+import { SignIn } from './components/AuthModal'
+import { AuthProvider, useAuth } from './lib/auth'
+import { PREVIEW } from './lib/gradenext'
 import { applyTheme, getInitialTheme, loadSound, readSharedState, saveSound, Theme } from './lib/prefs'
 import { startActivityTimer, useProgress } from './lib/progress'
 import HomePage from './pages/HomePage'
@@ -23,6 +25,13 @@ const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage'))
 // Preview pages run in a frame that does not keep #/routes, so they route in memory.
 const Router = import.meta.env.MODE === 'preview' ? MemoryRouter : HashRouter
 const isShared = readSharedState() !== null
+
+// As on the live site, CodeNext opens after signing in with GradeNext.
+function Gate({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth()
+  if (PREVIEW || user) return <>{children}</>
+  return loading ? <div className="cx-loading full"><Cap size={84} draw /></div> : <div className="cx-gate full"><SignIn /></div>
+}
 
 export default function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
@@ -49,6 +58,7 @@ export default function App() {
   const toggleSound = () => setSound((s) => !s)
   return (
     <AuthProvider>
+      <Gate>
       <Router>
         <Suspense fallback={<div className="cx-loading"><Cap size={84} draw /></div>}>
           <Routes>
@@ -71,6 +81,7 @@ export default function App() {
         <CommandPalette isOpen={finder} onClose={() => setFinder(false)} onToggleSound={toggleSound} onToggleTheme={toggleTheme} />
         <ShareModal open={shareOpen} onClose={() => setShareOpen(false)} streak={stats.streak} xp={stats.xp} solved={stats.solved} theme={theme} />
       </Router>
+      </Gate>
     </AuthProvider>
   )
 }

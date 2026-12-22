@@ -12,6 +12,7 @@ import { fireConfetti } from '../lib/confetti'
 import { addMinutes, markSolved, useProgress } from '../lib/progress'
 import Editor, { EditorHandle } from '../viz/Editor'
 import { usePlayback } from '../viz/usePlayback'
+import { useAuth } from '../lib/auth'
 import VizPanel from '../viz/VizPanel'
 import { Stars } from './ExercisesPage'
 
@@ -46,15 +47,18 @@ function Quest({ c }: { c: Challenge }) {
     return () => window.clearTimeout(t)
   }, [code, result.code, reset])
 
+  const { allowed } = useAuth()
   const runNow = useCallback(() => {
+    if (!allowed()) return
     setResult({ code, ...run(code) })
     setSheet('none')
     setPane('watch')
     addMinutes(0.1)
     play()
-  }, [code, play])
+  }, [code, play, allowed])
 
   function check() {
+    if (!allowed()) return
     const g = grade(c, code)
     const stars = sawSolution.current ? 1 : hints > 0 ? 2 : 3
     let xp = 0

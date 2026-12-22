@@ -1,105 +1,92 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { onProgress, getProgress, statsOf, switchAccount } from './progress'
+import { ApiError, COURSES_URL, getToken, loadProgress, PREVIEW, saveProgress, setToken, signIn, takeTokenFromUrl, whoAmI } from './gradenext'
+import { getProgress, onProgress, switchAccount } from './progress'
 
-export interface GradeNextUser {
-  uid: string
-  displayName: string
-  email: string
-  role: 'student' | 'mentor'
-}
+export interface GradeNextUser { uid: string; displayName: string; email: string; hasAccess: boolean }
 
 interface AuthContextValue {
   user: GradeNextUser | null
   loading: boolean
+  offline: boolean // signed in before, but GradeNext could not be reached
   login: (email: string, password: string) => Promise<void>
-  register: (name: string, email: string, password: string, role: 'student' | 'mentor') => Promise<void>
-  logout: () => Promise<void>
+  logout: () => void
+  retry: () => void
+  allowed: () => boolean // may this learner run and save code? Opens the course card when not.
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-// Firebase is large, so it loads in the background after the page is on screen.
-const firebase = async () => {
-  const [{ auth, db }, a, f] = await Promise.all([import('./firebase'), import('firebase/auth'), import('firebase/firestore')])
-  return { auth, db, a, f }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<GradeNextUser | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!PREVIEW)
+  const [offline, setOffline] = useState(false)
+  const [locked, setLocked] = useState(false)
 
-  useEffect(() => {
-    let stop = () => {}
-    let gone = false
-    firebase().then(({ auth, db, a, f }) => {
-      if (gone) return
-      stop = a.onAuthStateChanged(auth, async (fb) => {
-        if (!fb) {
-          switchAccount(null)
-          setUser(null)
-          setLoading(false)
-          return
-        }
-        let data: Record<string, unknown> = {}
-        try {
-          data = (await f.getDoc(f.doc(db, 'users', fb.uid))).data() ?? {}
-        } catch { /* offline: use what is on this device */ }
-        if (auth.currentUser?.uid !== fb.uid) return
-        switchAccount(fb.uid, data.progress)
-        setUser({
-          uid: fb.uid,
-          displayName: String(data.displayName ?? fb.displayName ?? 'Student'),
-          email: fb.email ?? '',
-          role: data.role === 'mentor' ? 'mentor' : 'student',
-        })
-        setLoading(false)
-      })
-    }).catch(() => setLoading(false))
-    return () => { gone = true; stop() }
+  const check = useCallback(async () => {
+    if (PREVIEW) return
+    if (!getToken()) { setLoading(false); return }
+    setLoading(true)
+    setOffline(false)
+    try {
+      const me = await whoAmI()
+      const uid = String(me.id)
+      const saved = await loadProgress().catch(() => null) // not on the server yet: use this device
+      switchAccount(uid, saved?.progress)
+      setUser({ uid, displayName: me.name || 'Student', email: me.email ?? '', hasAccess: !!me.has_access })
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) setToken(null)
+      else setOffline(true)
+    } finally { setLoading(false) }
   }, [])
+
+  useEffect(() => { takeTokenFromUrl(); void check() }, [check])
 
   // Copy progress to the account a moment after it changes.
   const uid = user?.uid
   useEffect(() => {
     if (!uid) return
     let timer = 0
+    let off = () => {}
     const push = () => {
       window.clearTimeout(timer)
-      timer = window.setTimeout(async () => {
-        const { db, f } = await firebase()
-        const p = getProgress()
-        const { xp, streak, solved } = statsOf(p)
-        await f.setDoc(f.doc(db, 'users', uid), { xp, streak, exercisesDone: solved, progress: p }, { merge: true })
+      timer = window.setTimeout(() => {
+        saveProgress(getProgress()).catch((e) => { if (e instanceof ApiError && e.status === 404) off() })
       }, 2500)
     }
+    off = onProgress(push)
     push()
-    const off = onProgress(push)
     return () => { off(); window.clearTimeout(timer) }
   }, [uid])
 
   const login = useCallback(async (email: string, password: string) => {
-    const { auth, a } = await firebase()
-    await a.signInWithEmailAndPassword(auth, email, password)
-  }, [])
+    const { token } = await signIn(email.trim(), password)
+    setToken(token)
+    await check()
+  }, [check])
 
-  const register = useCallback(async (name: string, email: string, password: string, role: 'student' | 'mentor') => {
-    const { auth, db, a, f } = await firebase()
-    const cred = await a.createUserWithEmailAndPassword(auth, email, password)
-    await a.updateProfile(cred.user, { displayName: name })
-    try {
-      // No email here: the leaderboard reads this collection.
-      await f.setDoc(f.doc(db, 'users', cred.user.uid), { displayName: name, role, joinedAt: f.serverTimestamp() }, { merge: true })
-    } catch { /* saved again with the next progress update */ }
-    setUser((u) => (u ? { ...u, displayName: name, role } : u))
-  }, [])
+  const logout = useCallback(() => { setToken(null); switchAccount(null); setUser(null); setOffline(false) }, [])
+  const allowed = useCallback(() => {
+    if (PREVIEW || user?.hasAccess) return true
+    setLocked(true)
+    return false
+  }, [user])
 
-  const logout = useCallback(async () => {
-    const { auth, a } = await firebase()
-    await a.signOut(auth)
-  }, [])
-
-  const value = useMemo(() => ({ user, loading, login, register, logout }), [user, loading, login, register, logout])
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+  const value = useMemo(() => ({ user, loading, offline, login, logout, retry: () => void check(), allowed }), [user, loading, offline, login, logout, check, allowed])
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+      {locked && (
+        <div className="cx-find-back" onClick={() => setLocked(false)}>
+          <div className="cx-login card" role="dialog" aria-label="Course needed" onClick={(e) => e.stopPropagation()}>
+            <h2>Course needed</h2>
+            <p>Running and saving code comes with a GradeNext programming course.</p>
+            <a className="cx-run big" href={COURSES_URL} target="_blank" rel="noopener noreferrer">See courses</a>
+            <button className="cx-text-btn" onClick={() => setLocked(false)}>Keep looking around</button>
+          </div>
+        </div>
+      )}
+    </AuthContext.Provider>
+  )
 }
 
 export function useAuth() {
