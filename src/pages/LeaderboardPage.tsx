@@ -1,132 +1,44 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
-import { getDemoLeaderboard, LeaderboardEntry, subscribeLeaderboard } from '../lib/firestore'
-
-// Trophy & Medal Icons
-function TrophyIcon({ color }: { color: string }) {
-  return (
-    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/>
-      <path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/>
-      <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
-      <path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/>
-    </svg>
-  )
-}
-
-function FlameIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2C10.5 4.5 9 6.5 9 9C9 12 11 14 13 14C14.5 14 16 13 16.5 11.5C18 13.5 18 16 16.5 18.5C15 21 12.5 22 10 22C6.5 22 4 19 4 15C4 10 8 5.5 12 2Z"/></svg> }
-function CheckIcon() { return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg> }
+import type { LeaderboardEntry } from '../lib/firestore'
 
 export default function LeaderboardPage() {
   const { user } = useAuth()
-  const [entries, setEntries] = useState<LeaderboardEntry[]>([])
-  const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState<'global' | 'weekly'>('global')
+  const [entries, setEntries] = useState<LeaderboardEntry[] | null>(null)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    const unsub = subscribeLeaderboard(100, (live) => {
-      if (live.length > 0) { setEntries(live); setLoading(false) }
-      else { setEntries(getDemoLeaderboard()); setLoading(false) }
-    })
-    setEntries(getDemoLeaderboard()); setLoading(false)
-    return unsub
-  }, [])
+    let stop = () => {}
+    let gone = false
+    import('../lib/firestore')
+      .then((m) => { if (!gone) stop = m.subscribeLeaderboard(50, (e) => { setEntries(e); setFailed(false) }, () => setFailed(true)) })
+      .catch(() => setFailed(true))
+    const slow = window.setTimeout(() => setFailed(true), 10000) // offline: Firestore waits forever
+    return () => { gone = true; window.clearTimeout(slow); stop() }
+  }, [user?.uid])
 
-  const myRank = user ? entries.findIndex(e => e.uid === user.uid) + 1 : -1
-
-  // Top 3 arrangement: [2nd Place, 1st Place, 3rd Place]
-  const podiumItems = entries.length >= 3 ? [
-    { entry: entries[1], rank: 2, height: 110, color: '#94A3B8' }, // 2nd Place Silver
-    { entry: entries[0], rank: 1, height: 155, color: '#F59E0B' }, // 1st Place Gold (Highest!)
-    { entry: entries[2], rank: 3, height: 75, color: '#B45309' },  // 3rd Place Bronze
-  ] : []
-
+  const top = entries?.[0]?.xp || 1
+  const mine = user && entries ? entries.findIndex((e) => e.uid === user.uid) + 1 : 0
   return (
-    <div className="leaderboard-page">
-      <div className="lb-hero">
-        <h1 className="lb-title">Leaderboard</h1>
-        <p className="lb-sub">Updated live · {entries.length} students competing</p>
-        {myRank > 0 && (
-          <div className="lb-my-rank">Your rank: <strong>#{myRank}</strong> · {user?.xp} XP</div>
-        )}
-      </div>
-
-      <div className="lb-tabs">
-        {(['global', 'weekly'] as const).map(t => (
-          <button key={t} className={`lb-tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>
-            {t === 'global' ? 'All Time' : 'This Week'}
-          </button>
-        ))}
-      </div>
-
-      {/* Top 3 Podium (1st place is highest!) */}
-      {podiumItems.length === 3 && (
-        <div className="lb-podium">
-          {podiumItems.map(({ entry: e, rank, height, color }) => (
-            <div key={e.uid} className={`podium-slot rank-${rank}`}>
-              <div className="podium-avatar-wrap">
-                <div className="podium-avatar" style={{ border: `2px solid ${color}` }}>
-                  {e.displayName.charAt(0).toUpperCase()}
-                </div>
-                <div className="podium-trophy-badge" style={{ background: color }}>
-                  #{rank}
-                </div>
-              </div>
-              <div className="podium-name">{e.displayName.split(' ')[0]}</div>
-              <div className="podium-xp">{e.xp} XP</div>
-              <div
-                className="podium-block"
-                style={{ height: `${height}px`, borderColor: color }}
-              >
-                <TrophyIcon color={color} />
-              </div>
-            </div>
+    <div className="cx-page narrow">
+      <header className="cx-head"><div><h1>Leaderboard</h1><p>{mine > 0 ? `You are number ${mine}.` : 'Every challenge you solve earns XP.'}</p></div></header>
+      {failed && !entries ? (
+        <div className="cx-empty"><b>The leaderboard could not load</b><span>{user ? 'Check your connection and try again.' : 'Sign in to see it, or check your connection.'}</span></div>
+      ) : entries === null ? (
+        <div className="cx-empty"><span>Loading…</span></div>
+      ) : entries.length === 0 ? (
+        <div className="cx-empty"><b>No scores yet. Be the first!</b><span>Sign in and solve a challenge to get on the board.</span><Link className="cx-run" to="/exercises">See challenges</Link></div>
+      ) : (
+        <ol className="cx-board">
+          {entries.map((e, i) => (
+            <li key={e.uid} className={`${e.uid === user?.uid ? 'me' : ''} p${i + 1}`}>
+              <span className="pos">{i + 1}</span><b>{e.name}{e.uid === user?.uid && <em>You</em>}</b>
+              <small>{e.solved} solved</small><i><em style={{ width: `${(e.xp / top) * 100}%` }} /></i><strong>{e.xp} XP</strong>
+            </li>
           ))}
-        </div>
+        </ol>
       )}
-
-      {/* Rankings list */}
-      <div className="lb-list">
-        {loading ? (
-          <div className="lb-loading">Loading rankings…</div>
-        ) : (
-          entries.map((e, i) => {
-            const rank = i + 1
-            const isMe = user?.uid === e.uid
-            const isTop3 = rank <= 3
-            const topColors = ['#F59E0B', '#94A3B8', '#B45309']
-
-            return (
-              <div key={e.uid} className={`lb-row ${isMe ? 'is-me' : ''}`}>
-                <div className="lb-rank">
-                  {isTop3 ? (
-                    <span className="lb-badge-top" style={{ background: `${topColors[rank - 1]}22`, color: topColors[rank - 1] }}>
-                      #{rank}
-                    </span>
-                  ) : (
-                    <span className="lb-rank-num">#{rank}</span>
-                  )}
-                </div>
-                <div className="lb-avatar">{e.displayName.charAt(0).toUpperCase()}</div>
-                <div className="lb-info">
-                  <span className="lb-name">{e.displayName}{isMe && <span className="lb-you">You</span>}</span>
-                  <span className="lb-role">{e.role === 'mentor' ? 'Mentor' : 'Student'}</span>
-                </div>
-                <div className="lb-stats">
-                  <span className="lb-streak"><FlameIcon /> {e.streak}d</span>
-                  <span className="lb-exercises"><CheckIcon /> {e.exercisesDone}</span>
-                </div>
-                <div className="lb-xp-wrap">
-                  <div className="lb-xp-bar">
-                    <div className="lb-xp-fill" style={{ width: `${Math.min(100, (e.xp / (entries[0]?.xp || 1)) * 100)}%` }} />
-                  </div>
-                  <span className="lb-xp-val">{e.xp} XP</span>
-                </div>
-              </div>
-            )
-          })
-        )}
-      </div>
     </div>
   )
 }

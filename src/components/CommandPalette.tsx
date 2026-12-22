@@ -1,155 +1,46 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { CHALLENGES } from '../challenges/data'
+import { EXAMPLES } from '../lang/examples'
+import { PY_EXAMPLES } from '../python/examples'
 
-interface CommandItem {
-  id: string
-  title: string
-  category: 'Actions' | 'Examples' | 'Modes'
-  shortcut?: string
-  action: () => void
-}
+interface Item { title: string; group: string; go: () => void }
 
-interface Props {
-  isOpen: boolean
-  onClose: () => void
-  onRun: () => void
-  onSelectExample: (id: string) => void
-  onSelectMode: (mode: 'learn' | 'python') => void
-  onToggleSound: () => void
-}
-
-export default function CommandPalette({
-  isOpen,
-  onClose,
-  onRun,
-  onSelectExample,
-  onSelectMode,
-  onToggleSound,
-}: Props) {
+export default function CommandPalette({ isOpen, onClose, onToggleSound, onToggleTheme }: {
+  isOpen: boolean; onClose: () => void; onToggleSound: () => void; onToggleTheme: () => void
+}) {
+  const navigate = useNavigate()
   const [query, setQuery] = useState('')
-
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault()
-        if (isOpen) onClose()
-        else setQuery('')
-      }
-      if (e.key === 'Escape' && isOpen) {
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose])
-
+  const [at, setAt] = useState(0)
+  useEffect(() => { if (isOpen) { setQuery(''); setAt(0) } }, [isOpen])
   if (!isOpen) return null
 
-  const items: CommandItem[] = [
-    {
-      id: 'run',
-      title: 'Run & Watch Program',
-      category: 'Actions',
-      shortcut: 'Space',
-      action: () => {
-        onRun()
-        onClose()
-      },
-    },
-    {
-      id: 'mode_learn',
-      title: 'Switch to Learn Mode (Visualizer)',
-      category: 'Modes',
-      action: () => {
-        onSelectMode('learn')
-        onClose()
-      },
-    },
-    {
-      id: 'mode_python',
-      title: 'Switch to Real Python Lab',
-      category: 'Modes',
-      action: () => {
-        onSelectMode('python')
-        onClose()
-      },
-    },
-    {
-      id: 'ex_star',
-      title: 'Load Example: Glowing Star (Turtle)',
-      category: 'Examples',
-      action: () => {
-        onSelectExample('turtle_star')
-        onClose()
-      },
-    },
-    {
-      id: 'ex_spiral',
-      title: 'Load Example: Rainbow Spiral (Turtle)',
-      category: 'Examples',
-      action: () => {
-        onSelectExample('turtle_spiral')
-        onClose()
-      },
-    },
-    {
-      id: 'ex_stars',
-      title: 'Load Example: Counting Stars',
-      category: 'Examples',
-      action: () => {
-        onSelectExample('counting')
-        onClose()
-      },
-    },
-    {
-      id: 'sound',
-      title: 'Toggle Step Audio Feedback',
-      category: 'Actions',
-      action: () => {
-        onToggleSound()
-        onClose()
-      },
-    },
+  const page = (title: string, to: string): Item => ({ title, group: 'Page', go: () => navigate(to) })
+  const items: Item[] = [
+    page('Studio', '/visualiser'), page('Challenges', '/exercises'), page('Web Lab', '/workbench'), page('Whiteboard', '/whiteboard'),
+    page('Files', '/files'), page('Leaderboard', '/leaderboard'), page('My progress', '/dashboard'),
+    ...EXAMPLES.map((e) => ({ title: e.title, group: 'Example', go: () => navigate('/visualiser', { state: { mode: 'learn', example: e.id } }) })),
+    ...PY_EXAMPLES.map((e) => ({ title: e.title, group: 'Real Python', go: () => navigate('/visualiser', { state: { mode: 'python', example: e.id } }) })),
+    ...CHALLENGES.map((c) => ({ title: c.title, group: `Challenge · ${c.track}`, go: () => navigate(`/exercises/${c.id}`) })),
+    { title: 'Sound on or off', group: 'Setting', go: onToggleSound },
+    { title: 'Light or dark colors', group: 'Setting', go: onToggleTheme },
   ]
-
-  const filtered = query.trim()
-    ? items.filter(
-        (i) =>
-          i.title.toLowerCase().includes(query.toLowerCase()) ||
-          i.category.toLowerCase().includes(query.toLowerCase())
-      )
-    : items
+  const q = query.trim().toLowerCase()
+  const list = (q ? items.filter((i) => `${i.title} ${i.group}`.toLowerCase().includes(q)) : items).slice(0, 40)
+  const pick = (i: Item | undefined) => { if (i) { onClose(); i.go() } }
 
   return (
-    <div className="cmd-backdrop" onClick={onClose}>
-      <div className="cmd-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="cmd-input-wrapper">
-          <input
-            type="text"
-            className="cmd-input"
-            placeholder="Type a command or search examples... (Esc to close)"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoFocus
-          />
-        </div>
-
-        <div className="cmd-list">
-          {filtered.length === 0 ? (
-            <div className="cmd-empty">No matching commands found</div>
-          ) : (
-            filtered.map((item) => (
-              <button
-                key={item.id}
-                className="cmd-item"
-                onClick={item.action}
-              >
-                <span className="cmd-item-title">{item.title}</span>
-                <span className="cmd-item-cat">{item.category}</span>
-                {item.shortcut && <span className="cmd-shortcut">{item.shortcut}</span>}
-              </button>
-            ))
-          )}
-        </div>
+    <div className="cx-find-back" onClick={onClose}>
+      <div className="cx-find" role="dialog" aria-label="Search" onClick={(e) => e.stopPropagation()}>
+        <input
+          autoFocus value={query} placeholder="Search pages, examples and challenges" onChange={(e) => { setQuery(e.target.value); setAt(0) }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose()
+            if (e.key === 'Enter') pick(list[at])
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setAt((n) => Math.min(Math.max(n + (e.key === 'ArrowDown' ? 1 : -1), 0), list.length - 1)) }
+          }}
+        />
+        <div>{list.length ? list.map((i, n) => <button key={i.group + i.title} className={n === at ? 'on' : ''} onMouseEnter={() => setAt(n)} onClick={() => pick(i)}><b>{i.title}</b><small>{i.group}</small></button>) : <p>Nothing matches that.</p>}</div>
       </div>
     </div>
   )

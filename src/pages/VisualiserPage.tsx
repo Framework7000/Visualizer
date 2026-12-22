@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import Blocks from '../components/Blocks'
+import { EXAMPLES } from '../lang/examples'
+import { run } from '../lang/interpreter'
+import { Frame, TreeNode } from '../lang/types'
+import { saveFile } from '../lib/files'
+import { buildShareUrl, loadCode, ModeName, readSharedState, saveCode } from '../lib/prefs'
+import { addMinutes } from '../lib/progress'
+import { PY_EXAMPLES } from '../python/examples'
+import Editor, { EditorHandle } from '../viz/Editor'
+import { usePlayback } from '../viz/usePlayback'
+import VizPanel from '../viz/VizPanel'
+import { STARTER_FILES } from './FilesPage'
+
+export interface OpenRequest { code?: string; mode?: ModeName; example?: string; name?: string }
+
+interface Shown {
+  code: string
+  frames: Frame[]
+  tree: TreeNode[]
+  images: string[]
+  error: string | null
+  errorLine: number | null
+  engine: 'learn' | 'python' | 'waiting' // waiting = needs the Python engine; press Run
+}
+
+const LISTS = {
+  learn: EXAMPLES.map((e) => ({ id: e.id, title: e.title, sub: e.grade, code: e.code })),
+  python: PY_EXAMPLES.map((e) => ({ id: e.id, title: e.title, sub: e.tag, code: e.code })),
+}
+
+function quick(code: string): Shown {
+  const r = run(code)
+  if (r.unsupported) return { code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' }
+  return { code, frames: r.frames, tree: r.tree, images: [], error: r.error, errorLine: r.errorLine, engine: 'learn' }
+}
+
+const waiting = (code: string): Shown => ({ code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' })
+
+export default function VisualiserPage() {
+  const location = useLocation()
+  const asked = location.state as OpenRequest | null
+  const [shared] = useState(readSharedState)
+  const [mode, setMode] = useState<ModeName>(asked?.mode ?? shared?.mode ?? 'learn')
+  const [code, setCodeState] = useState(() => asked?.code ?? shared?.code ?? loadCode(mode) ?? LISTS[mode][0].code)
+  const [title, setTitle] = useState(() => asked?.name ?? LISTS[mode].find((e) => e.code === code)?.title ?? 'My program')
+  const [shownRun, setShownRun] = useState<Shown>(() => (mode === 'learn' ? quick(code) : waiting(code)))
+  const [busy, setBusy] = useState<string | null>(null)
+  const [menu, setMenu] = useState(false)
+  const [toast, setToast] = useState('')
+  const [pane, setPane] = useState<'code' | 'watch'>('code')
+  const editor = useRef<EditorHandle>(null)
+  const job = useRef(0)
+  const playback = usePlayback(shownRun.frames)
+  const { play, reset } = playback
+
+  const show = useCallback((next: Shown) => {
+    job.current++
+    setBusy(null)
+    setShownRun(next)
+    reset()
+  }, [reset])
+
+  const open = useCallback((next: { mode?: ModeName; code: string; title: string }) => {
+    const m = next.mode ?? mode
+    setMode(m)
+    setCodeState(next.code)
+    setTitle(next.title)
+    show(m === 'learn' ? quick(next.code) : waiting(next.code))
+    setMenu(false)
+  }, [mode, show])
+
+  // Opened from Files, the command palette or a challenge
+  const firstKey = useRef(location.key)
+  useEffect(() => {
+    if (location.key === firstKey.current && !asked?.example) return
+    if (!asked) return
+    const m = asked.mode ?? 'learn'
+    const ex = asked.example ? LISTS[m].find((e) => e.id === asked.example) : null
+    if (ex) open({ mode: m, code: ex.code, title: ex.title })
+    else if (asked.code !== undefined) open({ mode: m, code: asked.code, title: asked.name ?? 'My program' })
+  }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { saveCode(mode, code) }, [mode, code])
+  useEffect(() => {
+    if (!toast) return
+    const t = window.setTimeout(() => setToast(''), 2400)
+    return () => window.clearTimeout(t)
+  }, [toast])
+
+  // While typing, get the steps ready after a short pause.
+  useEffect(() => {
+    if (code === shownRun.code) return
+    const t = window.setTimeout(() => show(mode === 'learn' ? quick(code) : waiting(code)), 700)
+    return () => window.clearTimeout(t)
+  }, [code, mode, shownRun.code, show])
+
+  const runNow = useCallback(async () => {
+    setPane('watch')
+    addMinutes(0.1)
+    if (mode === 'learn') {
+      const r = quick(code)
+      if (r.engine === 'learn') {
+        show(r)
+        play()
+        return
+      }
+    }
+    // Everything else runs in real Python, and animates the same way.
+    show(waiting(code))
+    const mine = job.current
+    setBusy('Getting Python ready…')
+    const { runPython } = await import('../python/pyodideRunner')
+    const r = await runPython(code, (msg) => { if (job.current === mine) setBusy(msg) })
+    if (job.current !== mine) return
+    setBusy(null)
+    setShownRun({ code, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python' })
+    if (r.frames.length > 1) play()
+  }, [code, mode, play, show])
+
+  function switchMode(m: ModeName) {
+    if (m === mode) return
+    const saved = loadCode(m) ?? LISTS[m][0].code
+    open({ mode: m, code: saved, title: LISTS[m].find((e) => e.code === saved)?.title ?? 'My program' })
+  }
+
+  async function share() {
+    try {
+      await navigator.clipboard.writeText(buildShareUrl({ mode, code }))
+      setToast('Link copied. Anyone who opens it gets this code.')
+    } catch {
+      setToast('Copying was blocked by the browser')
+    }
+  }
+
+  function save() {
+    const name = window.prompt('Name this program', title.replace(/\.py$/, ''))?.trim()
+    if (!name) return
+    saveFile(`${name}.py`, mode, code, STARTER_FILES)
+    setTitle(name)
+    setToast('Saved to your Files')
+  }
+
+  const frame = shownRun.frames[playback.index]
+  const fresh = shownRun.code === code
+  const line = fresh && playback.index > 0 ? frame?.line ?? 0 : 0
+  const error = fresh ? shownRun.error : null
+  const original = useMemo(() => LISTS[mode].find((e) => e.title === title), [mode, title])
+
+  return (
+    <div className="cx-studio">
+      <div className="cx-tools">
+        <div className="cx-seg" role="group" aria-label="Mode">
+          <button className={mode === 'learn' ? 'on' : ''} aria-pressed={mode === 'learn'} onClick={() => switchMode('learn')}>Learn</button>
+          <button className={mode === 'python' ? 'on' : ''} aria-pressed={mode === 'python'} onClick={() => switchMode('python')}>Real Python</button>
+        </div>
+        <div className="cx-menu-wrap">
+          <button className="cx-menu-btn" aria-expanded={menu} onClick={() => setMenu(!menu)}><small>{original && original.code !== code ? 'Edited' : 'Program'}</small><b>{title}</b><i /></button>
+          {menu && (
+            <>
+              <div className="cx-shade" onClick={() => setMenu(false)} />
+              <div className="cx-menu">
+                {LISTS[mode].map((e) => <button key={e.id} className={e.title === title ? 'on' : ''} onClick={() => open({ code: e.code, title: e.title })}><b>{e.title}</b><small>{e.sub}</small></button>)}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="cx-tools-right">
+          <button className="cx-text-btn" onClick={save}>Save</button>
+          <button className="cx-text-btn" onClick={share}>Share code</button>
+        </div>
+        <div className="cx-seg cx-pane-switch" role="group" aria-label="View">
+          <button className={pane === 'code' ? 'on' : ''} onClick={() => setPane('code')}>Code</button>
+          <button className={pane === 'watch' ? 'on' : ''} onClick={() => setPane('watch')}>Watch</button>
+        </div>
+      </div>
+
+      <div className={`cx-body show-${pane}`}>
+        <section className="cx-left">
+          <Editor ref={editor} code={code} onChange={setCodeState} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} />
+          {error && <div className="cx-error" role="status"><b>{shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Oops'}</b><span>{error}</span></div>}
+          <Blocks onPick={(s) => editor.current?.insertBlock(s)} />
+          <div className="cx-actions">
+            <button className="cx-run" onClick={runNow} disabled={!!busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{busy ? 'Working…' : 'Run'}</button>
+            {original && original.code !== code && <button className="cx-text-btn" onClick={() => open({ code: original.code, title: original.title })}>Reset example</button>}
+            <span className="cx-engine">{shownRun.engine === 'learn' ? 'Instant engine' : 'Full Python engine'}</span>
+          </div>
+        </section>
+        <section className="cx-right">
+          <VizPanel
+            frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
+            empty={error ? <><b>Something needs fixing</b><span>{shownRun.errorLine ? `Look at line ${shownRun.errorLine}.` : ''} {error}</span></> : <><b>Press Run</b><span>Python will record every step, then play it back.</span></>}
+          />
+        </section>
+      </div>
+      {toast && <div className="cx-toast" role="status">{toast}</div>}
+    </div>
+  )
+}

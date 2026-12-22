@@ -77,6 +77,48 @@ nums = [3, 8, 12, 1, 9, 14, 6, 5]
 print("indices:", two_sum(nums, 18))`,
   },
   {
+    id: 'classes',
+    title: 'Pets (classes)',
+    emoji: '',
+    tag: 'classes and objects',
+    code: `# Make your own kind of thing
+class Pet:
+    def __init__(self, name, energy):
+        self.name = name
+        self.energy = energy
+
+    def play(self):
+        self.energy -= 2
+        print(self.name, "plays! Energy:", self.energy)
+
+    def nap(self):
+        self.energy += 3
+        print(self.name, "naps. Energy:", self.energy)
+
+rex = Pet("Rex", 5)
+mia = Pet("Mia", 8)
+rex.play()
+mia.play()
+rex.nap()`,
+  },
+  {
+    id: 'turtle-flower',
+    title: 'Turtle Flower',
+    emoji: '',
+    tag: 'import turtle',
+    code: `import turtle
+
+pen = turtle.Turtle()
+colors = ["#FF6AC6", "#8B72FF", "#38BDF8", "#34D399", "#FBBF24", "#FB7185"]
+for c in colors:
+    pen.color(c)
+    pen.begin_fill()
+    pen.circle(45)
+    pen.end_fill()
+    pen.right(60)
+print("A flower!")`,
+  },
+  {
     id: 'basics',
     title: 'Python Basics',
     emoji: '🐍',

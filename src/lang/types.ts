@@ -4,12 +4,14 @@
 // young learners: variables, numbers, strings, lists, print, if/elif/else,
 // while and for loops, and a handful of built-in helpers.
 
-export type Value = number | string | boolean | Value[] | DictValue
+export type Value = number | string | boolean | null | Value[] | DictValue
 
 // A Python dict, kept structured so the UI can show key → value chips.
 export interface DictValue {
   __kind__: 'dict'
   entries: [string, Value][]
+  keys?: Value[] // original (unformatted) keys, used by the Learn engine
+  typeName?: string // set for class instances, e.g. "Dog"
 }
 
 export function isDict(v: Value): v is DictValue {
@@ -42,6 +44,8 @@ export interface TurtleState {
   penDown: boolean
   color: string
   lines: TurtleLine[]
+  fills?: { points: [number, number][]; color: string }[]
+  hidden?: boolean
 }
 
 // One "movie frame" of the running program. The player steps through these
@@ -57,6 +61,9 @@ export interface Frame {
   stack?: string[] // call stack of user function names (outermost → current)
   nodeId?: number // active recursion-tree node id for this step (-1 = none)
   turtle?: TurtleState // 2D turtle graphics state snapshot
+  changed?: string[] // variables given a new value in this step
+  check?: { text: string; ok: boolean } // a rule with its real values filled in, e.g. "8 > 1"
+  loop?: { round: number; total: number } // which trip around a for-loop this is
 }
 
 // A single call in the recursion tree (built from call/return trace events).
@@ -67,6 +74,7 @@ export interface TreeNode {
   depth: number
   born: number // step index when the call started
   dead: number // step index when it returned (-1 = still on the stack)
+  result?: string // what the call gave back
 }
 
 export type StepKind =
@@ -76,10 +84,17 @@ export type StepKind =
   | 'check'
   | 'loop'
   | 'update'
+  | 'call'
+  | 'return'
   | 'done'
 
 export interface RunResult {
   frames: Frame[]
+  tree: TreeNode[]
+  output: string[]
   error: string | null
   errorLine: number | null
+  unsupported: boolean // valid Python, but only the full Python engine can run it
+  truncated: boolean // the run finished, but only the first part was recorded
+  probes: Value[] // values of the extra expressions requested by the caller
 }

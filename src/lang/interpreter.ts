@@ -1,601 +1,1330 @@
-// Walks the AST and records a "movie frame" after every small step so the
-// UI can replay the program like a video. Designed to be safe: it caps the
-// number of steps and frames so a runaway loop can never freeze the browser.
+// The Learn engine: walks the AST and records a "movie frame" after every small
+// step so the UI can replay the program like a video. It runs instantly and
+// offline, covers the Python that school-age learners use, and can never freeze
+// the browser. Python it does not know is reported as `unsupported`, and the UI
+// hands that program to the full Python engine instead.
 
-import { parse, ParseError, Stmt, Expr } from './parser'
-import { Access, AccessKind, Frame, isDict, RunResult, StepKind, TurtleLine, Value } from './types'
+import { DefStmt, Expr, parse, ParseError, parseExpression, Stmt, Target } from './parser'
+import { Access, AccessKind, DictValue, Frame, isDict, RunResult, StepKind, TreeNode, TurtleLine, Value } from './types'
 
 class RuntimeError extends Error {
   line: number
-  constructor(message: string, line: number) {
+  unsupported: boolean
+  constructor(message: string, line: number, unsupported = false) {
     super(message)
     this.line = line
+    this.unsupported = unsupported
   }
 }
 
-type Signal = 'normal' | 'break' | 'continue'
+type Signal = 'normal' | 'break' | 'continue' | 'return'
+type Env = Map<string, Value>
 
-const MAX_STEPS = 20000
-const MAX_FRAMES = 4000
+interface Scope {
+  fn: DefStmt | null
+  env: Env
+  node: number
+}
+
+export interface RunOptions {
+  record?: boolean // false = just run it, without building frames
+  overrides?: Record<string, Value> // replace the first value given to these variables
+  probes?: string[] // extra expressions to work out after the program ends
+}
+
+const MAX_STEPS = 200000
+const MAX_FRAMES = 1500
+const MAX_DEPTH = 180
+const MAX_ITEMS = 100000
+
+// Tuples behave like lists here; this remembers which ones print with ( ).
+const tuples = new WeakSet<object>()
+function tuple(items: Value[]): Value[] {
+  tuples.add(items)
+  return items
+}
 
 class Interpreter {
-  private env: Record<string, Value> = {}
-  private output: string[] = []
-  private frames: Frame[] = []
+  frames: Frame[] = []
+  tree: TreeNode[] = []
+  output: string[] = []
+  truncated = false
+  private partial = false // the last output line has no line-break yet
+  private globals: Env = new Map()
+  private funcs = new Map<string, DefStmt>()
+  private scopes: Scope[] = [{ fn: null, env: this.globals, node: -1 }]
   private pending: Access[] = []
+  private changed: string[] = []
   private accessMode: AccessKind = 'read'
+  private trace: Map<Expr, Value> | null = null
   private steps = 0
-  private lastCallNote = ''
-  private execLine = 0 // line of the statement currently executing
+  private note = ''
+  private line = 0
+  private loop: { round: number; total: number } | undefined
+  private retVal: Value = null
+  private record: boolean
+  private overrides: Map<string, Value>
 
-  // Turtle graphics state
-  private turtleX = 0
-  private turtleY = 0
-  private turtleAngle = 90 // 90 = facing up
-  private turtlePenDown = true
-  private turtleColor = '#22d3ee'
-  private turtleLines: TurtleLine[] = []
+  private turtle = { x: 0, y: 0, angle: 90, penDown: true, color: '#22d3ee', width: 3, hidden: false }
+  private lines: TurtleLine[] = []
+  private fills: { points: [number, number][]; color: string }[] = []
+  private filling: [number, number][] | null = null
   private usedTurtle = false
 
-  run(program: Stmt[]): Frame[] {
-    const firstLine = program.length > 0 ? program[0].line : 0
-    this.snap(firstLine, 'Ready to run! Press play.', 'start')
-    this.execBlock(program)
-    this.snap(0, 'All done!', 'done')
-    return this.frames
+  constructor(opts: RunOptions) {
+    this.record = opts.record !== false
+    this.overrides = new Map(Object.entries(opts.overrides ?? {}))
   }
 
-  // ---- Frame recording ----------------------------------------------------
+  run(program: Stmt[], usesTurtleModule: boolean): void {
+    if (usesTurtleModule) this.turtle.angle = 0 // real Python turtles start facing right
+    this.snap(program[0]?.line ?? 0, 'Ready! Press play to watch your code.', 'start')
+    this.execBlock(program)
+    this.finish()
+  }
 
-  private snap(line: number, note: string, kind: StepKind): void {
+  finish(): void {
+    const keep = this.record
+    this.record = true
+    this.truncated = this.truncated && keep
+    this.loop = undefined
+    this.pushFrame(0, this.truncated ? 'Finished! (Only the first part is shown step by step.)' : 'All done!', 'done')
+    this.record = keep
+  }
+
+  probe(source: string): Value {
+    return this.eval(parseExpression(source))
+  }
+
+  // ---- Frames ---------------------------------------------------------------
+
+  private get scope(): Scope {
+    return this.scopes[this.scopes.length - 1]
+  }
+
+  private snap(line: number, note: string, kind: StepKind, extra?: Partial<Frame>): void {
+    if (this.record) {
+      if (this.frames.length < MAX_FRAMES) this.pushFrame(line, note, kind, extra)
+      else {
+        this.truncated = true
+      }
+    }
+    this.pending = []
+    this.changed = []
+  }
+
+  private pushFrame(line: number, note: string, kind: StepKind, extra?: Partial<Frame>): void {
+    const vars: Record<string, Value> = {}
+    const local = this.scope.env
+    if (this.scope.fn) for (const [k, v] of local) vars[k] = copyValue(v)
+    for (const [k, v] of this.globals) if (!(k in vars)) vars[k] = copyValue(v)
     this.frames.push({
       line,
-      vars: deepCopyEnv(this.env),
+      vars,
       output: [...this.output],
       note,
       accesses: this.pending,
       kind,
-      turtle: this.usedTurtle
-        ? {
-            x: this.turtleX,
-            y: this.turtleY,
-            angle: this.turtleAngle,
-            penDown: this.turtlePenDown,
-            color: this.turtleColor,
-            lines: [...this.turtleLines],
-          }
-        : undefined,
+      stack: this.scopes.filter((s) => s.fn).map((s) => s.fn!.name),
+      nodeId: this.scope.node,
+      changed: this.changed,
+      loop: this.loop,
+      turtle: this.usedTurtle ? { ...this.turtle, lines: [...this.lines], fills: [...this.fills] } : undefined,
+      ...extra,
     })
-    this.pending = []
-    if (this.frames.length > MAX_FRAMES) {
-      throw new RuntimeError(
-        'This program has too many steps to show as a movie. Try smaller numbers or shorter loops.',
-        line,
-      )
-    }
   }
 
-  private tick(line: number): void {
-    this.steps++
-    if (this.steps > MAX_STEPS) {
-      throw new RuntimeError(
-        'This program runs for too long — it might be stuck in a loop that never ends.',
-        line,
-      )
-    }
+  private fail(message: string): never {
+    throw new RuntimeError(message, this.line)
   }
 
-  // ---- Statements ---------------------------------------------------------
+  private unsupported(what: string): never {
+    throw new RuntimeError(`${what} needs the full Python engine.`, this.line, true)
+  }
+
+  private tick(): void {
+    if (++this.steps > MAX_STEPS) this.fail('This program never stops. Check that your loop has a way to end.')
+  }
+
+  private print(text: string): void {
+    const parts = text.split('\n')
+    if (this.partial) this.output[this.output.length - 1] += parts.shift()
+    this.output.push(...parts)
+    this.partial = true
+    if (this.output[this.output.length - 1] === '') {
+      this.output.pop()
+      this.partial = false
+    }
+    if (this.output.length > 5000) this.fail('This program prints too many lines.')
+  }
+
+  // ---- Statements -------------------------------------------------------------
 
   private execBlock(stmts: Stmt[]): Signal {
     for (const stmt of stmts) {
-      const sig = this.execStmt(stmt)
+      const sig = this.exec(stmt)
       if (sig !== 'normal') return sig
     }
     return 'normal'
   }
 
-  private execStmt(stmt: Stmt): Signal {
-    this.tick(stmt.line)
-    this.execLine = stmt.line
+  private exec(stmt: Stmt): Signal {
+    this.tick()
+    this.line = stmt.line
     switch (stmt.kind) {
       case 'assign':
-        return this.execAssign(stmt)
-      case 'print': {
-        const parts = stmt.args.map((a) => formatForPrint(this.eval(a)))
-        const text = parts.join(' ')
-        this.output.push(text)
-        this.snap(stmt.line, `Show on screen: “${text}”`, 'print')
+        this.execAssign(stmt.targets, stmt.value, stmt.line)
+        return 'normal'
+      case 'augassign': {
+        const { target, op, value, line } = stmt
+        if (target.kind === 'tuple') this.fail(`"${op}=" works on one variable at a time.`)
+        const before = this.eval(target)
+        const right = this.eval(value)
+        this.line = line
+        let after: Value
+        if (op === '+' && Array.isArray(before) && Array.isArray(right)) {
+          before.push(...right)
+          after = before
+        } else {
+          after = this.binary(op, before, right)
+        }
+        this.store(target, after)
+        const label = this.targetLabel(target)
+        this.snap(line, `${label} goes from ${show(before === after ? null : before, '…')} to ${show(after)}`, 'assign')
         return 'normal'
       }
-      case 'expr':
-        this.lastCallNote = 'Ran a command.'
-        this.eval(stmt.expr)
-        this.snap(stmt.line, this.lastCallNote, 'update')
+      case 'expr': {
+        this.note = ''
+        const e = stmt.expr
+        const outBefore = this.output.length
+        const value = this.eval(e)
+        this.line = stmt.line
+        if (e.kind === 'call' && e.name === 'print' && !this.funcs.has('print')) {
+          const shown = this.output.slice(Math.max(0, outBefore)).join(' ')
+          this.snap(stmt.line, shown ? `Print “${clip(shown, 60)}”` : 'Print on the screen', 'print')
+        } else {
+          this.snap(stmt.line, this.note || (value === null ? 'Done with this line' : `This gives ${show(value)}`), 'update')
+        }
         return 'normal'
+      }
       case 'if':
         return this.execIf(stmt)
       case 'while':
-        return this.execWhile(stmt)
+        for (let round = 1; ; round++) {
+          this.tick()
+          this.line = stmt.line
+          const { ok, text } = this.check(stmt.cond)
+          this.loop = undefined
+          this.snap(stmt.line, ok ? `Yes, go around again (round ${round})` : 'No, so the loop stops', 'check', { check: { text, ok } })
+          if (!ok) return 'normal'
+          const sig = this.execBlock(stmt.body)
+          if (sig === 'break') return 'normal'
+          if (sig === 'return') return sig
+        }
       case 'for':
         return this.execFor(stmt)
+      case 'def':
+        this.funcs.set(stmt.name, stmt)
+        this.snap(stmt.line, `Learn a new command: ${stmt.name}()`, 'assign')
+        return 'normal'
+      case 'return':
+        this.retVal = stmt.value ? this.eval(stmt.value) : null
+        this.line = stmt.line
+        this.snap(stmt.line, stmt.value ? `Give back ${show(this.retVal)}` : 'Leave the function', 'return')
+        return 'return'
+      case 'del': {
+        const t = stmt.target
+        if (t.kind === 'name') {
+          if (!this.scope.env.delete(t.name)) this.fail(`I don't know a variable called "${t.name}" yet.`)
+          this.snap(stmt.line, `Delete ${t.name}`, 'update')
+        } else if (t.kind === 'index') {
+          const box = this.eval(t.target)
+          const key = this.eval(t.index)
+          if (Array.isArray(box)) box.splice(this.position(key, box.length, describe(t.target)), 1)
+          else if (isDict(box)) this.dictRemove(box, key)
+          else this.fail('I can only delete from a list or a dictionary.')
+          this.snap(stmt.line, `Remove ${show(key)} from ${describe(t.target)}`, 'update')
+        }
+        return 'normal'
+      }
       case 'break':
+        this.snap(stmt.line, 'Break: jump out of the loop', 'loop')
         return 'break'
       case 'continue':
+        this.snap(stmt.line, 'Continue: skip to the next round', 'loop')
         return 'continue'
+      case 'import':
+      case 'global':
+      case 'pass':
+        return 'normal'
     }
   }
 
-  private execAssign(stmt: Extract<Stmt, { kind: 'assign' }>): Signal {
-    const value = this.eval(stmt.value)
-    if (stmt.index === null) {
-      this.env[stmt.name] = value
-      this.snap(stmt.line, `Set ${stmt.name} = ${formatValue(value)}`, 'assign')
-      return 'normal'
+  private execAssign(targets: Target[], valueExpr: Expr, line: number): void {
+    const first = targets[0]
+    if (!this.scope.fn && first.kind === 'name' && this.overrides.has(first.name)) {
+      const value = this.overrides.get(first.name)!
+      this.overrides.delete(first.name)
+      targets.forEach((t) => this.store(t, value))
+      this.snap(line, `Put ${show(value)} into ${this.targetLabel(first)}`, 'assign')
+      return
     }
-    // list[index] = value
-    const list = this.env[stmt.name]
-    if (!Array.isArray(list)) {
-      throw new RuntimeError(`"${stmt.name}" is not a list, so I can't put a value inside it.`, stmt.line)
+    const { value, text } = this.traced(valueExpr)
+    this.line = line
+    for (const t of targets) this.store(t, value)
+    const label = targets.map((t) => this.targetLabel(t)).join(' and ')
+    const result = show(value)
+    const worked = valueExpr.kind === 'binary' && text !== result && text.length < 40
+    if (first.kind === 'tuple') this.snap(line, `Set ${label} to ${result}`, 'assign')
+    else this.snap(line, worked ? `${label} = ${text} = ${result}` : `Put ${result} into ${label}`, 'assign')
+  }
+
+  private store(target: Target, value: Value): void {
+    if (target.kind === 'name') {
+      const { fn, env } = this.scope
+      const box = fn && fn.globals.has(target.name) ? this.globals : env
+      box.set(target.name, value)
+      this.changed.push(target.name)
+      return
     }
-    const idx = this.toIndex(this.eval(stmt.index), list.length, stmt.name, stmt.line)
-    list[idx] = value
-    this.pending.push({ name: stmt.name, index: idx, kind: 'write' })
-    this.snap(stmt.line, `Put ${formatValue(value)} into ${stmt.name}[${idx}]`, 'assign')
-    return 'normal'
+    if (target.kind === 'tuple') {
+      const items = this.items(value)
+      if (items.length !== target.items.length) {
+        this.fail(`There are ${target.items.length} names on the left but ${items.length} values on the right.`)
+      }
+      target.items.forEach((t, i) => this.store(t, items[i]))
+      return
+    }
+    const box = this.eval(target.target)
+    const key = this.eval(target.index)
+    const name = target.target.kind === 'name' ? target.target.name : null
+    if (Array.isArray(box)) {
+      if (tuples.has(box)) this.fail('A tuple ( ) cannot be changed. Use a list [ ] instead.')
+      const idx = this.position(key, box.length, describe(target.target))
+      box[idx] = value
+      this.pending = this.pending.filter((a) => !(a.name === name && a.index === idx))
+      if (name) this.pending.push({ name, index: idx, kind: 'write' })
+    } else if (isDict(box)) {
+      this.dictSet(box, key, value)
+    } else {
+      this.fail(`I can't put a value inside ${describe(target.target)} because it is not a list or dictionary.`)
+    }
+    if (name) this.changed.push(name)
+  }
+
+  private targetLabel(t: Target): string {
+    if (t.kind === 'name') return t.name
+    if (t.kind === 'tuple') return t.items.map((x) => this.targetLabel(x)).join(', ')
+    const i = t.index.kind === 'name' || t.index.kind === 'binary' ? show(this.quiet(t.index)) : exprText(t.index)
+    return `${exprText(t.target)}[${i}]`
+  }
+
+  // Evaluate without highlighting list cells.
+  private quiet(e: Expr): Value {
+    const saved = this.pending
+    this.pending = []
+    const v = this.eval(e)
+    this.pending = saved
+    return v
   }
 
   private execIf(stmt: Extract<Stmt, { kind: 'if' }>): Signal {
     for (const branch of stmt.branches) {
-      const cond = this.evalCond(branch.cond)
-      this.snap(stmt.line, `Check the rule -> ${cond ? 'YES, it is true' : 'no, not true'}`, 'check')
-      if (cond) return this.execBlock(branch.body)
+      this.line = branch.line
+      const { ok, text } = this.check(branch.cond)
+      this.snap(branch.line, ok ? 'True! Do the lines inside' : 'False, so skip these lines', 'check', { check: { text, ok } })
+      if (ok) return this.execBlock(branch.body)
     }
-    if (stmt.elseBody) {
-      this.snap(stmt.line, 'None of the rules matched — do the "else" part.', 'check')
-      return this.execBlock(stmt.elseBody)
-    }
-    return 'normal'
-  }
-
-  private execWhile(stmt: Extract<Stmt, { kind: 'while' }>): Signal {
-    while (true) {
-      this.tick(stmt.line)
-      const cond = this.evalCond(stmt.cond)
-      this.snap(stmt.line, `Should the loop keep going? -> ${cond ? 'yes, again' : 'no, stop'}`, 'check')
-      if (!cond) break
-      const sig = this.execBlock(stmt.body)
-      if (sig === 'break') break
-    }
-    return 'normal'
+    if (!stmt.elseBody) return 'normal'
+    this.snap(stmt.elseLine, 'Nothing above was true, so do the else part', 'check')
+    return this.execBlock(stmt.elseBody)
   }
 
   private execFor(stmt: Extract<Stmt, { kind: 'for' }>): Signal {
-    const iter = this.eval(stmt.iter)
-    if (!Array.isArray(iter)) {
-      throw new RuntimeError('A "for" loop needs a list or range to walk through.', stmt.line)
-    }
-    for (const item of [...iter]) {
-      this.tick(stmt.line)
-      this.env[stmt.varName] = item
-      this.snap(stmt.line, `Loop: ${stmt.varName} = ${formatValue(item)}`, 'loop')
+    const source = this.eval(stmt.iter)
+    const items = [...this.items(source, 'A "for" loop needs a list, text or range to walk through.')]
+    const listName = stmt.iter.kind === 'name' && Array.isArray(source) ? stmt.iter.name : null
+    const outer = this.loop
+    for (let i = 0; i < items.length; i++) {
+      this.tick()
+      this.line = stmt.line
+      this.loop = { round: i + 1, total: items.length }
+      if (stmt.vars.length === 1) this.store({ kind: 'name', name: stmt.vars[0] }, items[i])
+      else this.store({ kind: 'tuple', items: stmt.vars.map((name) => ({ kind: 'name', name })) }, items[i])
+      if (listName) this.pending.push({ name: listName, index: i, kind: 'read' })
+      this.snap(stmt.line, `Round ${i + 1}: ${stmt.vars.join(', ')} is ${show(items[i])}`, 'loop')
       const sig = this.execBlock(stmt.body)
       if (sig === 'break') break
-      // 'continue' moves on to the next item automatically
+      if (sig === 'return') return sig
     }
+    this.loop = outer
     return 'normal'
   }
 
-  // ---- Expressions --------------------------------------------------------
+  // ---- Expressions ----------------------------------------------------------------
 
-  // Evaluate a condition, marking any list reads as "compare" so the UI can
-  // highlight the cells being compared.
-  private evalCond(expr: Expr): boolean {
+  // Evaluate an expression and also write it out with its real values filled in.
+  private traced(expr: Expr): { value: Value; text: string } {
+    const saved = this.trace
+    const seen = new Map<Expr, Value>()
+    this.trace = seen
+    try {
+      const value = this.eval(expr)
+      return { value, text: filledText(expr, seen) }
+    } finally {
+      this.trace = saved
+    }
+  }
+
+  private check(expr: Expr): { ok: boolean; text: string } {
     const prev = this.accessMode
     this.accessMode = 'compare'
     try {
-      return isTruthy(this.eval(expr))
+      const { value, text } = this.traced(expr)
+      return { ok: truthy(value), text: clip(text, 44) }
     } finally {
       this.accessMode = prev
     }
   }
 
   private eval(expr: Expr): Value {
+    const v = this.evalInner(expr)
+    if (typeof v === 'number' && !Number.isFinite(v)) this.fail('This number got too big.')
+    this.trace?.set(expr, v)
+    return v
+  }
+
+  private evalInner(expr: Expr): Value {
     switch (expr.kind) {
       case 'num':
-        return expr.value
       case 'str':
-        return expr.value
       case 'bool':
         return expr.value
-      case 'name': {
-        if (!(expr.name in this.env)) {
-          throw new RuntimeError(`I don't know a variable called "${expr.name}" yet.`, this.currentLine())
-        }
-        return this.env[expr.name]
-      }
+      case 'none':
+        return null
+      case 'name':
+        return this.lookup(expr.name)
       case 'list':
         return expr.elements.map((e) => this.eval(e))
-      case 'index':
-        return this.evalIndex(expr)
-      case 'unary':
-        return this.evalUnary(expr)
-      case 'binary':
-        return this.evalBinary(expr)
-      case 'call':
-        return this.evalCall(expr)
-    }
-  }
-
-  private evalIndex(expr: Extract<Expr, { kind: 'index' }>): Value {
-    const target = this.eval(expr.target)
-    if (!Array.isArray(target)) {
-      throw new RuntimeError('Only lists can be looked up with [ ].', this.currentLine())
-    }
-    const idx = this.toIndex(this.eval(expr.index), target.length, describe(expr.target), this.currentLine())
-    if (expr.target.kind === 'name') {
-      this.pending.push({ name: expr.target.name, index: idx, kind: this.accessMode })
-    }
-    return target[idx]
-  }
-
-  private evalUnary(expr: Extract<Expr, { kind: 'unary' }>): Value {
-    const v = this.eval(expr.operand)
-    if (expr.op === '-') {
-      if (typeof v !== 'number') throw new RuntimeError('Only numbers can be made negative.', this.currentLine())
-      return -v
-    }
-    // not
-    return !isTruthy(v)
-  }
-
-  private evalBinary(expr: Extract<Expr, { kind: 'binary' }>): Value {
-    // Short-circuit logical operators
-    if (expr.op === 'and') {
-      const l = this.eval(expr.left)
-      return isTruthy(l) ? this.eval(expr.right) : l
-    }
-    if (expr.op === 'or') {
-      const l = this.eval(expr.left)
-      return isTruthy(l) ? l : this.eval(expr.right)
-    }
-
-    const left = this.eval(expr.left)
-    const right = this.eval(expr.right)
-    const line = this.currentLine()
-
-    switch (expr.op) {
-      case '==':
-        return valuesEqual(left, right)
-      case '!=':
-        return !valuesEqual(left, right)
-      case '<':
-      case '<=':
-      case '>':
-      case '>=':
-        return compareOrdered(expr.op, left, right, line)
-      case '+':
-        if (typeof left === 'string' && typeof right === 'string') return left + right
-        if (Array.isArray(left) && Array.isArray(right)) return [...left, ...right]
-        return this.numeric(left, line) + this.numeric(right, line)
-      case '-':
-        return this.numeric(left, line) - this.numeric(right, line)
-      case '*':
-        return this.numeric(left, line) * this.numeric(right, line)
-      case '/': {
-        const d = this.numeric(right, line)
-        if (d === 0) throw new RuntimeError('Oops — you cannot divide by zero.', line)
-        return this.numeric(left, line) / d
+      case 'tuple':
+        return tuple(expr.elements.map((e) => this.eval(e)))
+      case 'dict': {
+        const d = newDict()
+        for (const [k, v] of expr.pairs) this.dictSet(d, this.eval(k), this.eval(v))
+        return d
       }
-      case '//': {
-        const d = this.numeric(right, line)
-        if (d === 0) throw new RuntimeError('Oops — you cannot divide by zero.', line)
-        return Math.floor(this.numeric(left, line) / d)
-      }
-      case '%': {
-        const d = this.numeric(right, line)
-        if (d === 0) throw new RuntimeError('Oops — you cannot divide by zero.', line)
-        return this.numeric(left, line) % d
-      }
-    }
-    throw new RuntimeError(`I don't understand the operator "${expr.op}".`, line)
-  }
-
-  private evalCall(expr: Extract<Expr, { kind: 'call' }>): Value {
-    const line = this.currentLine()
-    const name = expr.name
-    switch (name) {
-      case 'range':
-        return this.builtinRange(expr, line)
-      case 'len': {
-        const v = this.eval(this.oneArg(expr, line))
-        if (Array.isArray(v)) return v.length
-        if (typeof v === 'string') return v.length
-        throw new RuntimeError('len() only works on lists and text.', line)
-      }
-      case 'append': {
-        if (expr.args.length !== 2) throw new RuntimeError('append(list, value) needs two things.', line)
-        const listArg = expr.args[0]
-        const list = this.eval(listArg)
-        if (!Array.isArray(list)) throw new RuntimeError('append() needs a list as its first item.', line)
-        const value = this.eval(expr.args[1])
-        list.push(value)
-        if (listArg.kind === 'name') {
-          this.pending.push({ name: listArg.name, index: list.length - 1, kind: 'write' })
-          this.lastCallNote = `Add ${formatValue(value)} to the end of ${listArg.name}`
-        } else {
-          this.lastCallNote = `Add ${formatValue(value)} to the list`
+      case 'fstr':
+        return expr.parts.map((p) => (typeof p === 'string' ? p : this.format(this.eval(p.expr), p.spec))).join('')
+      case 'index': {
+        const box = this.eval(expr.target)
+        const key = this.eval(expr.index)
+        if (isDict(box)) {
+          const v = dictGet(box, key)
+          if (v === undefined) this.fail(`${describe(expr.target)} has no key ${show(key)}.`)
+          return v
         }
-        return value
+        if (typeof box !== 'string' && !Array.isArray(box)) this.fail('Only lists, text and dictionaries can use [ ].')
+        const idx = this.position(key, box.length, describe(expr.target))
+        if (expr.target.kind === 'name' && Array.isArray(box)) {
+          this.pending.push({ name: expr.target.name, index: idx, kind: this.accessMode })
+        }
+        return box[idx]
       }
-      case 'int': {
-        const v = this.eval(this.oneArg(expr, line))
-        if (typeof v === 'number') return Math.trunc(v)
+      case 'slice': {
+        const box = this.eval(expr.target)
+        if (typeof box !== 'string' && !Array.isArray(box)) this.fail('Only lists and text can be sliced with [ : ].')
+        const num = (e: Expr | null) => {
+          const v = e ? this.eval(e) : null
+          return v === null ? null : this.whole(v)
+        }
+        const step = num(expr.step) ?? 1
+        if (step === 0) this.fail('A slice step cannot be zero.')
+        const n = box.length
+        const fix = (v: number | null, dflt: number) => {
+          if (v === null) return dflt
+          if (v < 0) v += n
+          return step > 0 ? Math.min(Math.max(v, 0), n) : Math.min(Math.max(v, -1), n - 1)
+        }
+        const from = fix(num(expr.start), step > 0 ? 0 : n - 1)
+        const to = fix(num(expr.stop), step > 0 ? n : -1)
+        const out: Value[] = []
+        for (let i = from; step > 0 ? i < to : i > to; i += step) out.push(box[i])
+        return typeof box === 'string' ? out.join('') : out
+      }
+      case 'unary': {
+        const v = this.eval(expr.operand)
+        return expr.op === 'not' ? !truthy(v) : -this.num(v)
+      }
+      case 'binary': {
+        const left = this.eval(expr.left)
+        if (expr.op === 'and') return truthy(left) ? this.eval(expr.right) : left
+        if (expr.op === 'or') return truthy(left) ? left : this.eval(expr.right)
+        return this.binary(expr.op, left, this.eval(expr.right))
+      }
+      case 'compare': {
+        let left = this.eval(expr.first)
+        for (const { op, right } of expr.rest) {
+          const r = this.eval(right)
+          if (!this.compare(op, left, r)) return false
+          left = r
+        }
+        return true
+      }
+      case 'ifexp':
+        return truthy(this.eval(expr.cond)) ? this.eval(expr.then) : this.eval(expr.other)
+      case 'comp': {
+        const items = [...this.items(this.eval(expr.iter))]
+        const env = this.scope.env
+        const saved = expr.vars.map((v) => [v, env.get(v)] as const)
+        const changed = this.changed
+        const out: Value[] = []
+        for (const item of items) {
+          this.tick()
+          const values = expr.vars.length === 1 ? [item] : this.items(item)
+          expr.vars.forEach((v, i) => env.set(v, values[i]))
+          if (!expr.cond || truthy(this.eval(expr.cond))) out.push(this.eval(expr.element))
+        }
+        saved.forEach(([v, old]) => (old === undefined ? env.delete(v) : env.set(v, old)))
+        this.changed = changed
+        return out
+      }
+      case 'call':
+        return this.call(expr)
+      case 'method':
+        return this.method(expr)
+    }
+  }
+
+  private lookup(name: string): Value {
+    const { fn, env } = this.scope
+    const own = env.get(name)
+    if (own !== undefined) return own
+    if (fn && fn.locals.has(name) && !fn.globals.has(name)) {
+      this.fail(
+        this.globals.has(name)
+          ? `"${name}" lives outside this function. Add "global ${name}" to change it here.`
+          : `"${name}" does not have a value yet.`,
+      )
+    }
+    const outer = this.globals.get(name)
+    if (outer !== undefined) return outer
+    if (this.funcs.has(name) || BUILTINS.has(name)) this.unsupported(`Using ${name} without ( )`)
+    this.fail(`I don't know a variable called "${name}" yet.`)
+  }
+
+  private binary(op: string, l: Value, r: Value): Value {
+    if (op === '+') {
+      if (typeof l === 'string' && typeof r === 'string') return l + r
+      if (Array.isArray(l) && Array.isArray(r)) return tuples.has(l) ? tuple([...l, ...r]) : [...l, ...r]
+      if (typeof l === 'string' || typeof r === 'string') {
+        this.fail('Text and numbers cannot be added together. Turn the number into text with str( ).')
+      }
+    }
+    if (op === '*') {
+      const [box, times] = typeof l === 'number' ? [r, l] : [l, r]
+      if (typeof box === 'string' || Array.isArray(box)) {
+        const n = Math.max(0, this.whole(times))
+        if (box.length * n > MAX_ITEMS) this.fail('That would be too big.')
+        return typeof box === 'string' ? box.repeat(n) : Array.from({ length: n }, () => box).flat(1)
+      }
+    }
+    if (op === '%' && typeof l === 'string') this.unsupported('Text with %')
+    const a = this.num(l)
+    const b = this.num(r)
+    if (b === 0 && (op === '/' || op === '//' || op === '%')) this.fail('You cannot divide by zero.')
+    switch (op) {
+      case '+':
+        return a + b
+      case '-':
+        return a - b
+      case '*':
+        return a * b
+      case '/':
+        return a / b
+      case '//':
+        return Math.floor(a / b)
+      case '%':
+        return a - b * Math.floor(a / b)
+      default:
+        return a ** b
+    }
+  }
+
+  private compare(op: string, l: Value, r: Value): boolean {
+    switch (op) {
+      case '==':
+      case 'is':
+        return same(l, r)
+      case '!=':
+      case 'is not':
+        return !same(l, r)
+      case 'in':
+      case 'not in': {
+        let found: boolean
+        if (typeof r === 'string') {
+          if (typeof l !== 'string') this.fail('Only text can be looked for inside text.')
+          found = r.includes(l)
+        } else if (isDict(r)) found = dictGet(r, l) !== undefined
+        else found = this.items(r).some((x) => same(x, l))
+        return op === 'in' ? found : !found
+      }
+    }
+    const c = this.order(l, r)
+    return op === '<' ? c < 0 : op === '<=' ? c <= 0 : op === '>' ? c > 0 : c >= 0
+  }
+
+  private order(a: Value, b: Value): number {
+    if (typeof a === 'string' && typeof b === 'string') return a < b ? -1 : a > b ? 1 : 0
+    if (Array.isArray(a) && Array.isArray(b)) {
+      for (let i = 0; i < Math.min(a.length, b.length); i++) if (!same(a[i], b[i])) return this.order(a[i], b[i])
+      return a.length - b.length
+    }
+    const isNum = (v: Value) => typeof v === 'number' || typeof v === 'boolean'
+    if (!isNum(a) || !isNum(b)) this.fail('I can only compare numbers with numbers, or text with text.')
+    return Number(a) - Number(b)
+  }
+
+  // ---- Calls -------------------------------------------------------------------------
+
+  private call(expr: Extract<Expr, { kind: 'call' }>): Value {
+    const fn = this.funcs.get(expr.name)
+    if (fn) return this.callUser(fn, expr)
+    if (expr.name in TURTLE_ALIASES) return this.turtleCall(TURTLE_ALIASES[expr.name], expr.args.map((a) => this.eval(a)))
+    if (!BUILTINS.has(expr.name)) {
+      if (PYTHON_ONLY.has(expr.name)) this.unsupported(`${expr.name}()`)
+      this.fail(`I don't know a command called "${expr.name}".`)
+    }
+    const args = expr.args.map((a) => this.eval(a))
+    const kw = new Map(expr.kwargs.map((k) => [k.name, this.eval(k.value)]))
+    if (expr.name === 'print') {
+      const sep = String(kw.get('sep') ?? ' ')
+      const end = String(kw.get('end') ?? '\n')
+      this.print(args.map(text).join(sep) + end)
+      return null
+    }
+    for (const k of kw.keys()) if (!(k === 'reverse' && expr.name === 'sorted')) this.unsupported(`${expr.name}(${k}=…)`)
+    const count = (min: number, max = min) => {
+      if (args.length < min || args.length > max) {
+        this.fail(`${expr.name}() needs ${min === max ? min : `${min} to ${max}`} thing${max === 1 ? '' : 's'} inside the ( ).`)
+      }
+    }
+    switch (expr.name) {
+      case 'range': {
+        count(1, 3)
+        const n = args.map((a) => this.whole(a))
+        const [start, stop, step] = n.length === 1 ? [0, n[0], 1] : [n[0], n[1], n[2] ?? 1]
+        if (step === 0) this.fail('range() step cannot be zero.')
+        if (Math.abs((stop - start) / step) > MAX_ITEMS) this.fail('That range is too big. Try a smaller number.')
+        const out: number[] = []
+        for (let i = start; step > 0 ? i < stop : i > stop; i += step) out.push(i)
+        return out
+      }
+      case 'len':
+        count(1)
+        if (isDict(args[0])) return args[0].entries.length
+        if (typeof args[0] === 'string' || Array.isArray(args[0])) return args[0].length
+        return this.fail('len() works on lists, text and dictionaries.')
+      case 'append': {
+        count(2)
+        const list = args[0]
+        if (!Array.isArray(list)) this.fail('append() needs a list first.')
+        list.push(args[1])
+        this.touched(expr.args[0], list.length - 1, `Add ${show(args[1])} to the end of ${describe(expr.args[0])}`)
+        return null
+      }
+      case 'int':
+      case 'float': {
+        count(1)
+        const v = args[0]
         if (typeof v === 'string') {
-          const n = parseInt(v, 10)
-          if (Number.isNaN(n)) throw new RuntimeError(`I can't turn "${v}" into a whole number.`, line)
+          const n = Number(v.trim())
+          const ok = expr.name === 'int' ? /^\s*[-+]?\d+\s*$/.test(v) : v.trim() !== '' && !Number.isNaN(n)
+          if (!ok) this.fail(`I can't turn ${show(v)} into a number.`)
           return n
         }
-        throw new RuntimeError('int() needs a number or text.', line)
+        return expr.name === 'int' ? Math.trunc(this.num(v)) : this.num(v)
       }
+      case 'str':
+        count(0, 1)
+        return args.length ? text(args[0]) : ''
+      case 'bool':
+        count(1)
+        return truthy(args[0])
+      case 'list':
+      case 'tuple': {
+        count(0, 1)
+        const items = args.length ? [...this.items(args[0])] : []
+        return expr.name === 'tuple' ? tuple(items) : items
+      }
+      case 'dict':
+        if (args.length) this.unsupported('dict(…)')
+        return newDict()
       case 'abs':
-        return Math.abs(this.numeric(this.eval(this.oneArg(expr, line)), line))
+        count(1)
+        return Math.abs(this.num(args[0]))
+      case 'pow':
+        count(2)
+        return this.num(args[0]) ** this.num(args[1])
+      case 'sqrt':
+        count(1)
+        if (this.num(args[0]) < 0) this.fail('sqrt() needs a number that is not negative.')
+        return Math.sqrt(this.num(args[0]))
+      case 'floor':
+        count(1)
+        return Math.floor(this.num(args[0]))
+      case 'ceil':
+        count(1)
+        return Math.ceil(this.num(args[0]))
+      case 'round': {
+        count(1, 2)
+        const digits = args.length > 1 ? this.whole(args[1]) : 0
+        return roundEven(this.num(args[0]), digits)
+      }
       case 'sum':
-        return this.reduceList(expr, line, 'sum')
+        count(1)
+        return this.items(args[0]).reduce<number>((a, b) => a + this.num(b), 0)
       case 'min':
-        return this.reduceList(expr, line, 'min')
-      case 'max':
-        return this.reduceList(expr, line, 'max')
+      case 'max': {
+        const items = args.length === 1 ? this.items(args[0]) : args
+        if (items.length === 0) this.fail(`${expr.name}() needs at least one value.`)
+        const dir = expr.name === 'min' ? -1 : 1
+        return items.reduce((best, x) => (this.order(x, best) * dir > 0 ? x : best))
+      }
+      case 'sorted': {
+        count(1)
+        const out = [...this.items(args[0])].sort((a, b) => this.order(a, b))
+        return truthy(kw.get('reverse') ?? false) ? out.reverse() : out
+      }
+      case 'reversed':
+        count(1)
+        return [...this.items(args[0])].reverse()
+      case 'enumerate': {
+        count(1, 2)
+        const from = args.length > 1 ? this.whole(args[1]) : 0
+        return this.items(args[0]).map((v, i) => tuple([i + from, v]))
+      }
+      case 'zip': {
+        const lists = args.map((a) => this.items(a))
+        const n = lists.length ? Math.min(...lists.map((l) => l.length)) : 0
+        return Array.from({ length: n }, (_, i) => tuple(lists.map((l) => l[i])))
+      }
+      case 'any':
+        count(1)
+        return this.items(args[0]).some(truthy)
+      case 'all':
+        count(1)
+        return this.items(args[0]).every(truthy)
+      case 'ord':
+        count(1)
+        if (typeof args[0] !== 'string' || args[0].length !== 1) this.fail('ord() needs one letter.')
+        return args[0].charCodeAt(0)
+      case 'chr':
+        count(1)
+        return String.fromCharCode(this.whole(args[0]))
+      case 'random':
+        return Math.random()
+      case 'randint':
+      case 'randrange': {
+        count(expr.name === 'randint' ? 2 : 1, 2)
+        const [a, b] = args.length === 1 ? [0, this.whole(args[0])] : [this.whole(args[0]), this.whole(args[1])]
+        const hi = expr.name === 'randint' ? b : b - 1
+        if (hi < a) this.fail(`${expr.name}() needs the smaller number first.`)
+        const v = a + Math.floor(Math.random() * (hi - a + 1))
+        this.note = `Picked ${v}`
+        return v
+      }
+      case 'choice': {
+        count(1)
+        const items = this.items(args[0])
+        if (!items.length) this.fail('choice() needs a list with something in it.')
+        return items[Math.floor(Math.random() * items.length)]
+      }
+      case 'shuffle': {
+        count(1)
+        const list = args[0]
+        if (!Array.isArray(list)) this.fail('shuffle() needs a list.')
+        for (let i = list.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1))
+          ;[list[i], list[j]] = [list[j], list[i]]
+        }
+        this.note = 'Shuffle the list'
+        return null
+      }
+    }
+    return null
+  }
+
+  private callUser(fn: DefStmt, expr: Extract<Expr, { kind: 'call' }>): Value {
+    const args = expr.args.map((a) => this.eval(a))
+    const env: Env = new Map()
+    if (args.length > fn.params.length) this.fail(`${fn.name}() takes ${fn.params.length} thing(s), but got ${args.length}.`)
+    args.forEach((a, i) => env.set(fn.params[i].name, a))
+    for (const k of expr.kwargs) {
+      if (!fn.params.some((p) => p.name === k.name)) this.fail(`${fn.name}() has no input called "${k.name}".`)
+      env.set(k.name, this.eval(k.value))
+    }
+    for (const p of fn.params) {
+      if (env.has(p.name)) continue
+      if (!p.fallback) this.fail(`${fn.name}() is missing a value for "${p.name}".`)
+      env.set(p.name, this.eval(p.fallback))
+    }
+    if (this.scopes.length > MAX_DEPTH) this.fail(`${fn.name}() keeps calling itself and never stops.`)
+
+    const callLine = this.line
+    const saved = { trace: this.trace, mode: this.accessMode, loop: this.loop, pending: this.pending }
+    const node = this.tree.length
+    const label = `${fn.name}(${fn.params.map((p) => clip(show(env.get(p.name)!), 10)).join(', ')})`
+    if (this.record && node < 400) {
+      this.tree.push({ id: node, parent: this.scope.node, label, depth: this.scopes.length - 1, born: this.frames.length, dead: -1 })
+    }
+    this.trace = null
+    this.accessMode = 'read'
+    this.loop = undefined
+    this.pending = []
+    this.scopes.push({ fn, env, node: node < 400 ? node : -1 })
+    this.changed = [...env.keys()]
+    this.snap(fn.line, `Jump into ${label}`, 'call')
+    this.retVal = null
+    const sig = this.execBlock(fn.body)
+    const result = sig === 'return' ? this.retVal : null
+    this.retVal = null
+    this.scopes.pop()
+    if (this.tree[node]) Object.assign(this.tree[node], { dead: this.frames.length, result: clip(show(result), 10) })
+    this.trace = saved.trace
+    this.accessMode = saved.mode
+    this.loop = saved.loop
+    this.pending = saved.pending
+    this.changed = []
+    this.line = callLine
+    this.note = `Back from ${fn.name}()`
+    return result
+  }
+
+  // Highlights the list cell a method just changed, and sets the narration.
+  private touched(target: Expr, index: number, note: string): void {
+    this.note = note
+    if (target.kind !== 'name') return
+    this.changed.push(target.name)
+    if (index >= 0) this.pending.push({ name: target.name, index, kind: 'write' })
+  }
+
+  private method(expr: Extract<Expr, { kind: 'method' }>): Value {
+    const box = this.eval(expr.target)
+    const args = expr.args.map((a) => this.eval(a))
+    const name = expr.name
+    const where = describe(expr.target)
+    const kw = new Map(expr.kwargs.map((k) => [k.name, this.eval(k.value)]))
+    for (const k of kw.keys()) if (!(name === 'sort' && k === 'reverse')) this.unsupported(`.${name}(${k}=…)`)
+    const need = (min: number, max = min) => {
+      if (args.length < min || args.length > max) this.fail(`.${name}() needs ${min === max ? min : `${min} to ${max}`} thing(s) inside the ( ).`)
+    }
+    const word = (i: number): string => {
+      const v = args[i]
+      return typeof v === 'string' ? v : this.fail(`.${name}() needs text inside the ( ).`)
+    }
+
+    if (Array.isArray(box)) {
+      switch (name) {
+        case 'append':
+          need(1)
+          box.push(args[0])
+          this.touched(expr.target, box.length - 1, `Add ${show(args[0])} to the end of ${where}`)
+          return null
+        case 'pop': {
+          need(0, 1)
+          if (box.length === 0) this.fail(`${where} is empty, so there is nothing to pop.`)
+          const i = this.position(args[0] ?? box.length - 1, box.length, where)
+          const [v] = box.splice(i, 1)
+          this.touched(expr.target, -1, `Take ${show(v)} out of ${where}`)
+          return v
+        }
+        case 'insert': {
+          need(2)
+          let i = this.whole(args[0])
+          if (i < 0) i = Math.max(0, i + box.length)
+          i = Math.min(i, box.length)
+          box.splice(i, 0, args[1])
+          this.touched(expr.target, i, `Squeeze ${show(args[1])} into ${where} at position ${i}`)
+          return null
+        }
+        case 'remove': {
+          need(1)
+          const i = box.findIndex((x) => same(x, args[0]))
+          if (i < 0) this.fail(`${show(args[0])} is not in ${where}.`)
+          box.splice(i, 1)
+          this.touched(expr.target, -1, `Remove ${show(args[0])} from ${where}`)
+          return null
+        }
+        case 'extend':
+          need(1)
+          box.push(...this.items(args[0]))
+          this.touched(expr.target, box.length - 1, `Add more items to ${where}`)
+          return null
+        case 'sort':
+          box.sort((a, b) => this.order(a, b))
+          if (truthy(kw.get('reverse') ?? false)) box.reverse()
+          this.touched(expr.target, -1, `Sort ${where}`)
+          return null
+        case 'reverse':
+          box.reverse()
+          this.touched(expr.target, -1, `Flip ${where} around`)
+          return null
+        case 'clear':
+          box.length = 0
+          this.touched(expr.target, -1, `Empty ${where}`)
+          return null
+        case 'copy':
+          return [...box]
+        case 'count':
+          need(1)
+          return box.filter((x) => same(x, args[0])).length
+        case 'index': {
+          need(1)
+          const i = box.findIndex((x) => same(x, args[0]))
+          return i < 0 ? this.fail(`${show(args[0])} is not in ${where}.`) : i
+        }
+      }
+    } else if (isDict(box)) {
+      const keys = box.keys!
+      switch (name) {
+        case 'keys':
+          return [...keys]
+        case 'values':
+          return box.entries.map(([, v]) => v)
+        case 'items':
+          return box.entries.map(([, v], i) => tuple([keys[i], v]))
+        case 'get':
+          need(1, 2)
+          return dictGet(box, args[0]) ?? args[1] ?? null
+        case 'pop': {
+          need(1, 2)
+          const v = dictGet(box, args[0])
+          if (v === undefined) return args.length > 1 ? args[1] : this.fail(`${where} has no key ${show(args[0])}.`)
+          this.dictRemove(box, args[0])
+          this.touched(expr.target, -1, `Take ${show(args[0])} out of ${where}`)
+          return v
+        }
+        case 'clear':
+          box.entries.length = 0
+          keys.length = 0
+          this.touched(expr.target, -1, `Empty ${where}`)
+          return null
+      }
+    } else if (typeof box === 'string') {
+      switch (name) {
+        case 'upper':
+          return box.toUpperCase()
+        case 'lower':
+          return box.toLowerCase()
+        case 'title':
+          return box.toLowerCase().replace(/[a-z]+/g, (w) => w[0].toUpperCase() + w.slice(1))
+        case 'capitalize':
+          return box.charAt(0).toUpperCase() + box.slice(1).toLowerCase()
+        case 'strip':
+          if (args.length) break
+          return box.trim()
+        case 'split':
+          need(0, 1)
+          return args.length ? box.split(word(0)) : box.split(/\s+/).filter(Boolean)
+        case 'join': {
+          need(1)
+          const items = this.items(args[0])
+          if (items.some((x) => typeof x !== 'string')) this.fail('.join() needs a list where everything is text.')
+          return (items as string[]).join(box)
+        }
+        case 'replace':
+          need(2)
+          return box.split(word(0)).join(word(1))
+        case 'count':
+          need(1)
+          return word(0) === '' ? box.length + 1 : box.split(word(0)).length - 1
+        case 'find':
+          need(1)
+          return box.indexOf(word(0))
+        case 'index': {
+          need(1)
+          const i = box.indexOf(word(0))
+          return i < 0 ? this.fail(`${show(args[0])} is not in this text.`) : i
+        }
+        case 'startswith':
+          need(1)
+          return box.startsWith(word(0))
+        case 'endswith':
+          need(1)
+          return box.endsWith(word(0))
+        case 'isdigit':
+          return /^\d+$/.test(box)
+        case 'isalpha':
+          return /^[A-Za-z]+$/.test(box)
+        case 'isupper':
+          return /[A-Z]/.test(box) && box === box.toUpperCase()
+        case 'islower':
+          return /[a-z]/.test(box) && box === box.toLowerCase()
+      }
+    } else {
+      this.fail(`${where} is ${box === null ? 'None' : 'a number'}, so it has no .${name}().`)
+    }
+    this.unsupported(`.${name}()`)
+  }
+
+  // ---- Turtle ------------------------------------------------------------------------------
+
+  private moveTo(x: number, y: number): void {
+    const t = this.turtle
+    const r = (v: number) => Math.round(v * 100) / 100
+    if (t.penDown) this.lines.push({ x1: r(t.x), y1: r(t.y), x2: r(x), y2: r(y), color: t.color, width: t.width })
+    if (this.lines.length > 4000) this.fail('This drawing has too many lines.')
+    t.x = x
+    t.y = y
+    this.filling?.push([r(x), r(y)])
+  }
+
+  private turtleCall(cmd: string, args: Value[]): Value {
+    const t = this.turtle
+    this.usedTurtle = true
+    const n = (i: number) => (args[i] === undefined ? this.fail(`${cmd}() needs a number inside the ( ).`) : this.num(args[i]))
+    const go = (dist: number) => {
+      const rad = (t.angle * Math.PI) / 180
+      this.moveTo(t.x + dist * Math.cos(rad), t.y + dist * Math.sin(rad))
+    }
+    switch (cmd) {
       case 'forward':
-      case 'fd': {
-        const dist = this.numeric(this.eval(this.oneArg(expr, line)), line)
-        this.usedTurtle = true
-        const rad = (this.turtleAngle * Math.PI) / 180
-        const nx = this.turtleX + dist * Math.cos(rad)
-        const ny = this.turtleY + dist * Math.sin(rad)
-        if (this.turtlePenDown) {
-          this.turtleLines.push({
-            x1: Math.round(this.turtleX * 100) / 100,
-            y1: Math.round(this.turtleY * 100) / 100,
-            x2: Math.round(nx * 100) / 100,
-            y2: Math.round(ny * 100) / 100,
-            color: this.turtleColor,
-            width: 3,
-          })
-        }
-        this.turtleX = nx
-        this.turtleY = ny
-        this.lastCallNote = `Turtle: move forward ${dist}`
-        return dist
-      }
+        go(n(0))
+        this.note = `Move forward ${show(args[0])}`
+        break
       case 'backward':
-      case 'bk': {
-        const dist = this.numeric(this.eval(this.oneArg(expr, line)), line)
-        this.usedTurtle = true
-        const rad = (this.turtleAngle * Math.PI) / 180
-        const nx = this.turtleX - dist * Math.cos(rad)
-        const ny = this.turtleY - dist * Math.sin(rad)
-        if (this.turtlePenDown) {
-          this.turtleLines.push({
-            x1: Math.round(this.turtleX * 100) / 100,
-            y1: Math.round(this.turtleY * 100) / 100,
-            x2: Math.round(nx * 100) / 100,
-            y2: Math.round(ny * 100) / 100,
-            color: this.turtleColor,
-            width: 3,
-          })
-        }
-        this.turtleX = nx
-        this.turtleY = ny
-        this.lastCallNote = `Turtle: move backward ${dist}`
-        return dist
-      }
+        go(-n(0))
+        this.note = `Move backward ${show(args[0])}`
+        break
       case 'left':
-      case 'lt': {
-        const deg = this.numeric(this.eval(this.oneArg(expr, line)), line)
-        this.usedTurtle = true
-        this.turtleAngle = (this.turtleAngle + deg) % 360
-        this.lastCallNote = `Turtle: turn left ${deg}°`
-        return deg
-      }
+        t.angle += n(0)
+        this.note = `Turn left ${show(args[0])}°`
+        break
       case 'right':
-      case 'rt': {
-        const deg = this.numeric(this.eval(this.oneArg(expr, line)), line)
-        this.usedTurtle = true
-        this.turtleAngle = (this.turtleAngle - deg) % 360
-        this.lastCallNote = `Turtle: turn right ${deg}°`
-        return deg
+        t.angle -= n(0)
+        this.note = `Turn right ${show(args[0])}°`
+        break
+      case 'circle': {
+        const radius = n(0)
+        const sides = 36
+        const step = (2 * Math.PI * Math.abs(radius)) / sides
+        const turn = (360 / sides) * Math.sign(radius || 1)
+        t.angle += turn / 2
+        for (let i = 0; i < sides; i++) {
+          go(step)
+          t.angle += turn
+        }
+        t.angle -= turn / 2
+        t.angle -= 360 * Math.sign(radius || 1)
+        this.note = `Draw a circle, radius ${show(args[0])}`
+        break
       }
-      case 'pen_up':
-      case 'penup': {
-        this.usedTurtle = true
-        this.turtlePenDown = false
-        this.lastCallNote = 'Turtle: pen up'
-        return true
-      }
-      case 'pen_down':
-      case 'pendown': {
-        this.usedTurtle = true
-        this.turtlePenDown = true
-        this.lastCallNote = 'Turtle: pen down'
-        return true
-      }
-      case 'color': {
-        const c = this.eval(this.oneArg(expr, line))
-        this.usedTurtle = true
-        this.turtleColor = String(c)
-        this.lastCallNote = `Turtle: set color to ${c}`
-        return String(c)
-      }
-      case 'clear': {
-        this.usedTurtle = true
-        this.turtleLines = []
-        this.turtleX = 0
-        this.turtleY = 0
-        this.turtleAngle = 90
-        this.lastCallNote = 'Turtle: canvas cleared'
-        return true
-      }
+      case 'goto':
+        this.moveTo(n(0), n(1))
+        this.note = `Go to (${show(args[0])}, ${show(args[1])})`
+        break
+      case 'home':
+        this.moveTo(0, 0)
+        this.note = 'Go back to the middle'
+        break
+      case 'setheading':
+        t.angle = n(0)
+        this.note = `Point to ${show(args[0])}°`
+        break
+      case 'penup':
+        t.penDown = false
+        this.note = 'Lift the pen up'
+        break
+      case 'pendown':
+        t.penDown = true
+        this.note = 'Put the pen down'
+        break
+      case 'color':
+        if (typeof args[0] !== 'string') this.fail('color() needs a color name in quotes, like "red".')
+        t.color = args[0]
+        this.note = `Use the color ${args[0]}`
+        break
+      case 'width':
+        t.width = Math.min(40, Math.max(1, n(0)))
+        this.note = `Pen size ${t.width}`
+        break
+      case 'begin_fill':
+        this.filling = [[t.x, t.y]]
+        this.note = 'Start filling'
+        break
+      case 'end_fill':
+        if (this.filling && this.filling.length > 2) this.fills.push({ points: this.filling, color: t.color })
+        this.filling = null
+        this.note = 'Fill the shape with color'
+        break
+      case 'hide':
+        t.hidden = true
+        this.note = 'Hide the turtle'
+        break
+      case 'show':
+        t.hidden = false
+        this.note = 'Show the turtle'
+        break
+      case 'clear':
+        this.lines = []
+        this.fills = []
+        Object.assign(t, { x: 0, y: 0 })
+        this.note = 'Clear the drawing'
+        break
       default:
-        throw new RuntimeError(`I don't know a command called "${name}".`, line)
+        this.note = 'Turtle setting'
     }
+    return null
   }
 
-  private builtinRange(expr: Extract<Expr, { kind: 'call' }>, line: number): Value {
-    const args = expr.args.map((a) => this.numeric(this.eval(a), line))
-    let start = 0
-    let stop = 0
-    let step = 1
-    if (args.length === 1) [stop] = args
-    else if (args.length === 2) [start, stop] = args
-    else if (args.length === 3) [start, stop, step] = args
-    else throw new RuntimeError('range() takes 1, 2, or 3 numbers.', line)
-    if (step === 0) throw new RuntimeError('range() step cannot be zero.', line)
-    const out: number[] = []
-    if (step > 0) for (let i = start; i < stop; i += step) out.push(i)
-    else for (let i = start; i > stop; i += step) out.push(i)
-    return out
+  // ---- Small helpers -------------------------------------------------------------------------
+
+  private items(v: Value, message = 'I expected a list here.'): Value[] {
+    if (Array.isArray(v)) return v
+    if (typeof v === 'string') return [...v]
+    if (isDict(v)) return v.keys!
+    return this.fail(message)
   }
 
-  private reduceList(expr: Extract<Expr, { kind: 'call' }>, line: number, mode: 'sum' | 'min' | 'max'): number {
-    const v = this.eval(this.oneArg(expr, line))
-    if (!Array.isArray(v) || v.length === 0) {
-      throw new RuntimeError(`${mode}() needs a list with at least one number.`, line)
-    }
-    const nums = v.map((x) => this.numeric(x, line))
-    if (mode === 'sum') return nums.reduce((a, b) => a + b, 0)
-    if (mode === 'min') return Math.min(...nums)
-    return Math.max(...nums)
-  }
-
-  // ---- Helpers ------------------------------------------------------------
-
-  private oneArg(expr: Extract<Expr, { kind: 'call' }>, line: number): Expr {
-    if (expr.args.length !== 1) throw new RuntimeError(`${expr.name}() needs exactly one thing.`, line)
-    return expr.args[0]
-  }
-
-  private numeric(v: Value, line: number): number {
-    if (typeof v !== 'number') throw new RuntimeError('I expected a number here.', line)
-    return v
-  }
-
-  private toIndex(v: Value, length: number, name: string, line: number): number {
-    if (typeof v !== 'number' || !Number.isInteger(v)) {
-      throw new RuntimeError('A list position must be a whole number like 0, 1, 2…', line)
-    }
-    if (v < 0 || v >= length) {
-      throw new RuntimeError(`Position ${v} is outside of ${name} (it has ${length} slots).`, line)
-    }
-    return v
-  }
-
-  private currentLine(): number {
-    return this.execLine
-  }
-}
-
-// ---- Value helpers (module-level, pure) -----------------------------------
-
-function isTruthy(v: Value): boolean {
-  if (typeof v === 'boolean') return v
-  if (typeof v === 'number') return v !== 0
-  if (typeof v === 'string') return v.length > 0
-  if (isDict(v)) return v.entries.length > 0
-  if (Array.isArray(v)) return v.length > 0
-  return false
-}
-
-function valuesEqual(a: Value, b: Value): boolean {
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((x, i) => valuesEqual(x, b[i]))
-  }
-  if (isDict(a) && isDict(b)) {
-    return (
-      a.entries.length === b.entries.length &&
-      a.entries.every(([k, v], i) => b.entries[i][0] === k && valuesEqual(v, b.entries[i][1]))
+  private num(v: Value): number {
+    if (typeof v === 'number') return v
+    if (typeof v === 'boolean') return v ? 1 : 0
+    return this.fail(
+      typeof v === 'string'
+        ? `${show(v)} is text, not a number. Turn it into a number with int( ).`
+        : v === null
+          ? 'This value is None (nothing). Did a function forget to "return"?'
+          : 'I expected a number here.',
     )
   }
+
+  private whole(v: Value): number {
+    const n = this.num(v)
+    return Number.isInteger(n) ? n : this.fail('I need a whole number here, like 0, 1 or 2.')
+  }
+
+  private position(v: Value, length: number, name: string): number {
+    const i = this.whole(v)
+    const at = i < 0 ? i + length : i
+    if (at < 0 || at >= length) {
+      this.fail(length ? `Position ${i} is outside ${name}. The last position is ${length - 1}.` : `${name} is empty.`)
+    }
+    return at
+  }
+
+  private dictSet(d: DictValue, key: Value, value: Value): void {
+    if (typeof key === 'object' && key !== null && !tuples.has(key)) this.fail('A list or dictionary cannot be a key.')
+    const i = d.keys!.findIndex((k) => same(k, key))
+    if (i >= 0) d.entries[i][1] = value
+    else {
+      d.keys!.push(key)
+      d.entries.push([typeof key === 'string' ? key : show(key), value])
+    }
+  }
+
+  private dictRemove(d: DictValue, key: Value): void {
+    const i = d.keys!.findIndex((k) => same(k, key))
+    if (i < 0) this.fail(`There is no key ${show(key)}.`)
+    d.keys!.splice(i, 1)
+    d.entries.splice(i, 1)
+  }
+
+  private format(v: Value, spec: string): string {
+    if (!spec) return text(v)
+    const m = /^(?:(.)?([<>^]))?(0)?(\d+)?(,)?(?:\.(\d+))?([fds%])?$/.exec(spec)
+    if (!m) this.unsupported(`The format ":${spec}"`)
+    const [, fill, align, zero, width, comma, digits, type] = m
+    let s: string
+    if (type === 'f' || type === '%' || digits !== undefined || comma) {
+      if (typeof v === 'string') this.unsupported(`The format ":${spec}"`)
+      const n = this.num(v) * (type === '%' ? 100 : 1)
+      if (digits !== undefined && !type) this.unsupported(`The format ":${spec}"`)
+      s = type === 'f' || type === '%' ? n.toFixed(Number(digits ?? 6)) : text(n)
+      if (comma) s = s.replace(/^(-?\d+)/, (x) => x.replace(/\B(?=(\d{3})+(?!\d))/g, ','))
+      if (type === '%') s += '%'
+    } else s = text(v)
+    const pad = Number(width ?? 0) - s.length
+    if (pad <= 0) return s
+    if (zero && !align) return s.startsWith('-') ? '-' + '0'.repeat(pad) + s.slice(1) : '0'.repeat(pad) + s
+    const f = fill ?? ' '
+    const side = align ?? (typeof v === 'number' ? '>' : '<')
+    if (side === '<') return s + f.repeat(pad)
+    if (side === '>') return f.repeat(pad) + s
+    return f.repeat(Math.floor(pad / 2)) + s + f.repeat(Math.ceil(pad / 2))
+  }
+}
+
+const TURTLE_ALIASES: Record<string, string> = {
+  forward: 'forward', fd: 'forward', backward: 'backward', back: 'backward', bk: 'backward',
+  left: 'left', lt: 'left', right: 'right', rt: 'right', circle: 'circle',
+  goto: 'goto', setpos: 'goto', setposition: 'goto', home: 'home', setheading: 'setheading', seth: 'setheading',
+  pen_up: 'penup', penup: 'penup', pu: 'penup', up: 'penup', pen_down: 'pendown', pendown: 'pendown', pd: 'pendown', down: 'pendown',
+  color: 'color', pencolor: 'color', fillcolor: 'color', width: 'width', pensize: 'width',
+  begin_fill: 'begin_fill', end_fill: 'end_fill', hideturtle: 'hide', ht: 'hide', showturtle: 'show', st: 'show',
+  clear: 'clear', speed: 'noop', done: 'noop', mainloop: 'noop', bgcolor: 'noop', shape: 'noop',
+}
+
+const BUILTINS = new Set([
+  'print', 'range', 'len', 'append', 'int', 'float', 'str', 'bool', 'list', 'tuple', 'dict', 'abs', 'pow', 'sqrt',
+  'floor', 'ceil', 'round', 'sum', 'min', 'max', 'sorted', 'reversed', 'enumerate', 'zip', 'any', 'all', 'ord', 'chr',
+  'random', 'randint', 'randrange', 'choice', 'shuffle',
+])
+
+const PYTHON_ONLY = new Set([
+  'input', 'type', 'isinstance', 'set', 'frozenset', 'map', 'filter', 'iter', 'next', 'open', 'repr', 'hex', 'bin', 'oct',
+  'divmod', 'id', 'dir', 'hash', 'format', 'eval', 'exec', 'object', 'super', 'complex', 'bytes', 'callable', 'getattr', 'setattr',
+  'hasattr', 'vars', 'help', 'slice', 'sample', 'uniform', 'seed', 'sin', 'cos', 'tan', 'log', 'log2', 'log10', 'gcd', 'lcm',
+  'factorial', 'radians', 'degrees', 'hypot', 'exp', 'trunc', 'Turtle', 'Screen', 'write', 'dot', 'stamp', 'xcor', 'ycor', 'tracer', 'update',
+])
+
+// ---- Pure value helpers ----------------------------------------------------------------
+
+function newDict(): DictValue {
+  return { __kind__: 'dict', entries: [], keys: [] }
+}
+
+function dictGet(d: DictValue, key: Value): Value | undefined {
+  const i = d.keys!.findIndex((k) => same(k, key))
+  return i < 0 ? undefined : d.entries[i][1]
+}
+
+function truthy(v: Value): boolean {
+  if (Array.isArray(v)) return v.length > 0
+  if (v !== null && typeof v === 'object') return v.entries.length > 0
+  return Boolean(v)
+}
+
+function same(a: Value, b: Value): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => same(x, b[i]))
+  if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+    return a.keys!.length === b.keys!.length && a.keys!.every((k, i) => {
+      const other = dictGet(b, k)
+      return other !== undefined && same(a.entries[i][1], other)
+    })
+  }
+  if (typeof a === 'boolean' && typeof b === 'number') return Number(a) === b
+  if (typeof b === 'boolean' && typeof a === 'number') return Number(b) === a
   return a === b
 }
 
-function compareOrdered(op: string, a: Value, b: Value, line: number): boolean {
-  const bothNumbers = typeof a === 'number' && typeof b === 'number'
-  const bothStrings = typeof a === 'string' && typeof b === 'string'
-  if (!bothNumbers && !bothStrings) {
-    throw new RuntimeError('I can only compare numbers with numbers, or words with words.', line)
-  }
-  switch (op) {
-    case '<':
-      return a < b
-    case '<=':
-      return a <= b
-    case '>':
-      return a > b
-    default:
-      return a >= b
-  }
-}
-
-function deepCopyEnv(env: Record<string, Value>): Record<string, Value> {
-  const out: Record<string, Value> = {}
-  for (const key of Object.keys(env)) out[key] = deepCopyValue(env[key])
-  return out
-}
-
-function deepCopyValue(v: Value): Value {
-  if (Array.isArray(v)) return v.map(deepCopyValue)
-  if (isDict(v)) return { __kind__: 'dict', entries: v.entries.map(([k, val]) => [k, deepCopyValue(val)]) }
+export function copyValue(v: Value, depth = 0): Value {
+  if (depth > 6) return '…'
+  if (Array.isArray(v)) return v.map((x) => copyValue(x, depth + 1))
+  if (v !== null && typeof v === 'object') return { ...v, entries: v.entries.map(([k, x]) => [k, copyValue(x, depth + 1)]), keys: undefined }
   return v
 }
 
-function describe(expr: Expr): string {
-  return expr.kind === 'name' ? expr.name : 'the list'
+function roundEven(n: number, digits: number): number {
+  const f = 10 ** digits
+  const x = n * f
+  const r = Math.round(x)
+  const isTie = Math.abs(x % 1) === 0.5 && digits === 0
+  if (isTie) return 2 * Math.round(x / 2)
+  return digits > 0 ? Number(n.toFixed(digits)) : r / f
 }
 
-// Numbers show as whole numbers when possible; otherwise trimmed to 4 dp.
+function clip(s: string, n: number): string {
+  return s.length <= n ? s : s.slice(0, n - 1) + '…'
+}
+
+// Short text for narration.
+function show(v: Value, whenNull = 'None'): string {
+  return v === null ? whenNull : clip(formatValue(v), 32)
+}
+
+function describe(e: Expr): string {
+  return e.kind === 'name' ? e.name : e.kind === 'index' ? exprText(e) : 'the list'
+}
+
+function exprText(e: Expr): string {
+  return filledText(e, null)
+}
+
+// Writes an expression as code. With `seen`, names and lookups become their values.
+function filledText(e: Expr, seen: Map<Expr, Value> | null): string {
+  const known = seen?.get(e)
+  const go = (x: Expr) => filledText(x, seen)
+  switch (e.kind) {
+    case 'binary':
+      return `${go(e.left)} ${e.op} ${go(e.right)}`
+    case 'compare':
+      return go(e.first) + e.rest.map((r) => ` ${r.op} ${go(r.right)}`).join('')
+    case 'unary':
+      return e.op === 'not' ? `not ${go(e.operand)}` : `-${go(e.operand)}`
+    case 'num':
+      return formatNumber(e.value)
+    case 'str':
+      return `"${e.value}"`
+    case 'bool':
+      return e.value ? 'True' : 'False'
+    case 'none':
+      return 'None'
+  }
+  if (known !== undefined) return clip(formatValue(known), 22)
+  if (seen) return '…' // never needed (short-circuit)
+  if (e.kind === 'name') return e.name
+  if (e.kind === 'index') return `${go(e.target)}[${go(e.index)}]`
+  return '…'
+}
+
+// Whole numbers stay whole; long decimals are trimmed so they stay readable.
 function formatNumber(n: number): string {
-  if (Number.isInteger(n)) return String(n)
+  if (Number.isInteger(n)) return Math.abs(n) < 1e21 ? BigInt(n).toString() : String(n)
   return String(Math.round(n * 10000) / 10000)
 }
 
+// How values look in the visualiser.
 export function formatValue(v: Value): string {
+  if (v === null) return 'None'
   if (typeof v === 'number') return formatNumber(v)
   if (typeof v === 'string') return `"${v}"`
   if (typeof v === 'boolean') return v ? 'True' : 'False'
-  if (isDict(v)) return `{${v.entries.map(([k, val]) => `${k}: ${formatValue(val)}`).join(', ')}}`
-  return `[${v.map(formatValue).join(', ')}]`
+  if (Array.isArray(v)) return tuples.has(v) ? `(${v.map(formatValue).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map(formatValue).join(', ')}]`
+  return `{${v.entries.map(([k, x]) => `${k}: ${formatValue(x)}`).join(', ')}}`
 }
 
-function formatForPrint(v: Value): string {
-  if (typeof v === 'number') return formatNumber(v)
-  if (typeof v === 'string') return v // no quotes when printed
-  if (typeof v === 'boolean') return v ? 'True' : 'False'
-  if (isDict(v)) return formatValue(v)
-  return `[${v.map(formatValue).join(', ')}]`
-}
-
-// ---- Public entry point ---------------------------------------------------
-
-export function run(source: string): RunResult {
-  let program: Stmt[]
-  try {
-    program = parse(source)
-  } catch (e) {
-    if (e instanceof ParseError) return { frames: [], error: e.message, errorLine: e.line }
-    return { frames: [], error: 'I could not read this program.', errorLine: null }
+// How Python itself writes values inside a printed list or dictionary.
+function pyRepr(v: Value): string {
+  if (typeof v === 'string') {
+    const q = v.includes("'") && !v.includes('"') ? '"' : "'"
+    return q + v.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').split(q).join('\\' + q) + q
   }
+  if (Array.isArray(v)) return tuples.has(v) ? `(${v.map(pyRepr).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map(pyRepr).join(', ')}]`
+  if (v !== null && typeof v === 'object') return `{${v.entries.map(([, x], i) => `${pyRepr(v.keys![i])}: ${pyRepr(x)}`).join(', ')}}`
+  return formatValue(v)
+}
 
-  const interpreter = new Interpreter()
-  try {
-    const frames = interpreter.run(program)
-    return { frames, error: null, errorLine: null }
-  } catch (e) {
-    if (e instanceof RuntimeError) {
-      // Keep the frames gathered so far so the learner sees where it stopped.
-      const frames = (interpreter as unknown as { frames: Frame[] }).frames
-      return { frames, error: e.message, errorLine: e.line }
+function text(v: Value): string {
+  return typeof v === 'string' ? v : pyRepr(v)
+}
+
+// ---- Public entry point --------------------------------------------------------------
+
+export function run(source: string, options: RunOptions = {}): RunResult {
+  const result: RunResult = {
+    frames: [], tree: [], output: [], error: null, errorLine: null, unsupported: false, truncated: false, probes: [],
+  }
+  const failed = (e: unknown) => {
+    if (e instanceof ParseError || e instanceof RuntimeError) {
+      result.error = e.message
+      result.errorLine = e.line
+      result.unsupported = e.unsupported
+    } else if (e instanceof RangeError) {
+      result.error = 'This program goes too deep. Check for a function that keeps calling itself.'
+    } else {
+      result.error = 'Something went wrong while running.'
+      result.unsupported = true
     }
-    return { frames: [], error: 'Something went wrong while running.', errorLine: null }
   }
+
+  const engine = new Interpreter(options)
+  try {
+    const program = parse(source)
+    engine.run(program, /^\s*(import|from)\s+turtle\b/m.test(source))
+    result.probes = (options.probes ?? []).map((p) => engine.probe(p))
+  } catch (e) {
+    failed(e)
+  }
+  // Keep the steps recorded so far, so the learner can see where it stopped.
+  return { ...result, frames: engine.frames, tree: engine.tree, output: engine.output, truncated: engine.truncated }
 }

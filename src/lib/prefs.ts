@@ -31,6 +31,10 @@ export function saveCode(mode: ModeName, code: string): void {
   safeSet(codeKey(mode), code)
 }
 
+const SOUND_KEY = 'gradenext:sound'
+export const loadSound = (): boolean => safeGet(SOUND_KEY) !== 'off'
+export const saveSound = (on: boolean): void => safeSet(SOUND_KEY, on ? 'on' : 'off')
+
 // ---- Share by link ----
 
 export interface SharedState {

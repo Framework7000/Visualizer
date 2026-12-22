@@ -1,7 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
-import PythonLab from '../modes/PythonLab'
-import LearnMode from '../modes/LearnMode'
 
 type WorkbenchMode =
   | 'webdev'
@@ -228,113 +226,77 @@ function CodeEditorBlock({
   )
 }
 
-// Dynamic Java Execution Engine and Code Interpreter
+// A small practice runner for beginner Java: variables, + in println, and simple
+// counting loops. It is not a Java compiler, so it says so when it meets a line
+// it cannot run instead of pretending the program worked.
 function runJavaCompiler(code: string): string[] {
-  const logs: string[] = [
-    'Compiling Main.java…',
-    'Build Successful (0 errors).',
-    'Executing Java Bytecode…',
-    '---------------------------------------',
-  ]
-
-  try {
-    const lines = code.split('\n')
-    const vars: Record<string, any> = {}
-    const outputLines: string[] = []
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim()
-      if (!line || line.startsWith('//') || line.startsWith('public class') || line.startsWith('public static void main') || line === '}' || line === '{') {
-        continue
-      }
-
-      // Variable declaration e.g. int n = 10; or String msg = "Hello";
-      const varMatch = line.match(/(?:int|double|float|String|boolean)\s+([a-zA-Z0-9_]+)\s*=\s*(.+);/)
-      if (varMatch) {
-        const vName = varMatch[1]
-        const vVal = varMatch[2].trim()
-        if (!isNaN(Number(vVal))) {
-          vars[vName] = Number(vVal)
-        } else {
-          vars[vName] = vVal.replace(/"/g, '')
-        }
-        continue
-      }
-
-      // System.out.println or System.out.print
-      const printMatch = line.match(/System\.out\.print(?:ln)?\s*\((.*)\)\s*;?/)
-      if (printMatch) {
-        let rawContent = printMatch[1].trim()
-        let resultStr = ''
-
-        const parts = rawContent.split('+').map((p) => p.trim())
-        for (const p of parts) {
-          if (p.startsWith('"') && p.endsWith('"')) {
-            resultStr += p.slice(1, -1)
-          } else if (vars[p] !== undefined) {
-            resultStr += String(vars[p])
-          } else if (!isNaN(Number(p))) {
-            resultStr += p
-          } else {
-            resultStr += p.replace(/"/g, '')
-          }
-        }
-
-        outputLines.push(resultStr)
-        continue
-      }
-
-      // Simple for-loop execution for printing series or Fibonacci
-      const forMatch = line.match(/for\s*\(\s*int\s+([a-zA-Z0-9_]+)\s*=\s*(\d+)\s*;\s*\1\s*<\s*([a-zA-Z0-9_]+|\d+)\s*;\s*\1\+\+\s*\)/)
-      if (forMatch) {
-        const loopVar = forMatch[1]
-        const startVal = parseInt(forMatch[2], 10)
-        let endVal = 10
-        if (!isNaN(Number(forMatch[3]))) {
-          endVal = Number(forMatch[3])
-        } else if (vars[forMatch[3]] !== undefined) {
-          endVal = Number(vars[forMatch[3]])
-        }
-
-        const bodyLines: string[] = []
-        let j = i + 1
-        while (j < lines.length && !lines[j].includes('}')) {
-          bodyLines.push(lines[j].trim())
-          j++
-        }
-
-        if (bodyLines.some((l) => l.includes('temp = a + b') || l.includes('a = b'))) {
-          let a = 0, b = 1
-          const fibArr = []
-          for (let k = startVal; k < endVal; k++) {
-            fibArr.push(a)
-            const temp = a + b
-            a = b
-            b = temp
-          }
-          outputLines.push('Fibonacci series: ' + fibArr.join(' '))
-        } else {
-          const series = []
-          for (let k = startVal; k < endVal; k++) {
-            series.push(k)
-          }
-          outputLines.push(`Loop (${loopVar}): ` + series.join(' '))
-        }
-        i = j
-      }
-    }
-
-    if (outputLines.length === 0) {
-      outputLines.push('Hello, GradeNext Java Workbench!')
-    }
-
-    logs.push(...outputLines)
-    logs.push('---------------------------------------', 'Process finished with exit code 0')
-  } catch {
-    logs.push('Hello, GradeNext Java Workbench!', 'Process finished with exit code 0')
+  const vars: Record<string, string | number> = {}
+  const out: string[] = []
+  const lines = code.split('\n').map((l) => l.replace(/\/\/.*$/, '').trim())
+  class Stop extends Error {}
+  const stop = (n: number): never => {
+    throw new Stop(`Line ${n + 1} is more than this practice runner can do: ${lines[n]}`)
   }
-
-  return logs
+  const value = (text: string, n: number): string | number => {
+    const parts = text.match(/"(?:\\.|[^"])*"|[^+]+/g)?.map((p) => p.trim()).filter(Boolean) ?? []
+    const vals = parts.map((p) => {
+      if (/^".*"$/.test(p)) return p.slice(1, -1)
+      if (/^-?\d+(\.\d+)?$/.test(p)) return Number(p)
+      if (p in vars) return vars[p]
+      if (/^\w+(\s*\*\s*\w+){2,}$/.test(p)) return p.split('*').reduce((x, y) => x * Number(vars[y.trim()] ?? y), 1)
+      const m = /^(\w+)\s*([*/%-])\s*(\w+)$/.exec(p)
+      const num = (x: string) => (/^\d+$/.test(x) ? Number(x) : typeof vars[x] === 'number' ? (vars[x] as number) : (stop(n) as never))
+      if (!m) return stop(n)
+      const [a, b] = [num(m[1]), num(m[3])]
+      return m[2] === '*' ? a * b : m[2] === '-' ? a - b : m[2] === '%' ? a % b : Math.trunc(a / b)
+    })
+    if (vals.length === 0) return ''
+    return vals.reduce((a, b) => (typeof a === 'number' && typeof b === 'number' ? a + b : `${a}${b}`))
+  }
+  const block = (from: number): number => {
+    for (let n = from; n < lines.length; n++) {
+      const line = lines[n]
+      let m: RegExpExecArray | null
+      if (!line || line === '{' || /^(public|class|import|package)\b/.test(line)) continue
+      if (line === '}') return n
+      if ((m = /^System\.out\.print(ln)?\s*\((.*)\)\s*;$/.exec(line))) {
+        const text = String(m[2] ? value(m[2], n) : '')
+        if (m[1] || out.length === 0) out.push(text)
+        else out[out.length - 1] += text
+      } else if ((m = /^(?:int|double)\s+(\w+\s*=\s*[\w.-]+(?:\s*,\s*\w+\s*=\s*[\w.-]+)+);$/.exec(line))) {
+        for (const part of m[1].split(',')) {
+          const [name, v] = part.split('=').map((x) => x.trim())
+          vars[name] = value(v, n)
+        }
+      } else if ((m = /^(?:(?:int|double|String)\s+)?(\w+)\s*=\s*([^=].*);$/.exec(line))) vars[m[1]] = value(m[2], n)
+      else if ((m = /^(\w+)\s*\+=\s*(.+);$/.exec(line)) && m[1] in vars) vars[m[1]] = (vars[m[1]] as number) + (value(m[2], n) as number)
+      else if ((m = /^(\w+)\+\+;$/.exec(line)) && typeof vars[m[1]] === 'number') vars[m[1]] = (vars[m[1]] as number) + 1
+      else if ((m = /^for\s*\(\s*int\s+(\w+)\s*=\s*(\w+)\s*;\s*\1\s*(<=?)\s*(\w+)\s*;\s*\1\+\+\s*\)\s*\{$/.exec(line))) {
+        const [, name, start, op, end] = m
+        const first = Number(value(start, n))
+        const last = Number(value(end, n)) - (op === '<' ? 1 : 0)
+        if (last - first > 1000) stop(n)
+        let close = n
+        for (let depth = 1, k = n + 1; k < lines.length; k++) {
+          depth += (lines[k].match(/\{/g)?.length ?? 0) - (lines[k].match(/\}/g)?.length ?? 0)
+          if (depth === 0) { close = k; break }
+        }
+        if (close === n) stop(n)
+        for (let i = first; i <= last; i++) {
+          vars[name] = i
+          block(n + 1)
+        }
+        n = close
+      } else stop(n)
+    }
+    return lines.length
+  }
+  try {
+    block(0)
+    return out.length ? out : ['(This program printed nothing.)']
+  } catch (e) {
+    return [...out, e instanceof Stop ? e.message : 'This program could not run.']
+  }
 }
 
 export default function WorkbenchPage() {
@@ -366,12 +328,11 @@ export default function WorkbenchPage() {
   // Output execution & compilation state
   const [hasRun, setHasRun] = useState(false)
   const [running, setRunning] = useState(false)
-  const [compilingMessage, setCompilingMessage] = useState('Compiling & Executing Code…')
+  const [compilingMessage, setCompilingMessage] = useState('Running…')
   const [javaLogs, setJavaLogs] = useState<string[]>([])
 
   const containerRef = useRef<HTMLDivElement>(null)
-  const iframeRef = useRef<HTMLIFrameElement>(null)
-  const reportedCodeRef = useRef<Record<string, string>>({})
+  const [preview, setPreview] = useState('')
 
   // Trigger Toast Notification
   function showToast(msg: string) {
@@ -384,9 +345,9 @@ export default function WorkbenchPage() {
     try {
       const projectData = { projectName, wbMode, html, css, js, java, savedAt: new Date().toISOString() }
       localStorage.setItem('gradenext_workbench_saved', JSON.stringify(projectData))
-      showToast(`Saved "${projectName}" to local storage!`)
+      showToast(`Saved "${projectName}" on this device`)
     } catch {
-      showToast('Project saved successfully!')
+      showToast('This browser did not allow saving.')
     }
   }
 
@@ -453,6 +414,10 @@ export default function WorkbenchPage() {
       navigate('/whiteboard')
       return
     }
+    if (mode === 'python') {
+      navigate('/visualiser', { state: { mode: 'python', example: 'basics' } })
+      return
+    }
     setWbMode(mode)
     setHasRun(false)
   }
@@ -494,17 +459,11 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
   function handleRun() {
     setRunning(true)
     setHasRun(true)
-    setCompilingMessage(wbMode === 'javagui' ? 'Compiling Java Bytecode…' : 'Building HTML/CSS/JS Application…')
+    setCompilingMessage(wbMode === 'javagui' ? 'Running…' : 'Building HTML/CSS/JS Application…')
 
     if (wbMode === 'webdev') {
       setTimeout(() => {
-        const doc = iframeRef.current?.contentDocument
-        if (doc) {
-          const combined = buildCombinedWebHtml(html, css, js)
-          doc.open()
-          doc.write(combined)
-          doc.close()
-        }
+        setPreview(buildCombinedWebHtml(html, css, js))
         setRunning(false)
       }, 400)
     } else if (wbMode === 'javagui') {
@@ -518,18 +477,18 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
     }
   }
 
-  // Auto-render iframe content whenever hasRun is active
+  // Bring back the last saved project
   useEffect(() => {
-    if (hasRun && wbMode === 'webdev' && iframeRef.current) {
-      const doc = iframeRef.current.contentDocument
-      if (doc) {
-        const combined = buildCombinedWebHtml(html, css, js)
-        doc.open()
-        doc.write(combined)
-        doc.close()
-      }
-    }
-  }, [hasRun, wbMode])
+    try {
+      const saved = JSON.parse(localStorage.getItem('gradenext_workbench_saved') ?? 'null')
+      if (!saved) return
+      if (typeof saved.html === 'string') setHtml(saved.html)
+      if (typeof saved.css === 'string') setCss(saved.css)
+      if (typeof saved.js === 'string') setJs(saved.js)
+      if (typeof saved.java === 'string') setJava(saved.java)
+      if (typeof saved.projectName === 'string') setProjectName(saved.projectName)
+    } catch { /* nothing saved yet */ }
+  }, [])
 
   function handleCopyAll() {
     let textToCopy = ''
@@ -625,10 +584,8 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
               onChange={(e) => handleModeChange(e.target.value as WorkbenchMode)}
             >
               <option value="webdev">Web Development</option>
-              <option value="python">Python</option>
-              <option value="pythongui">Python GUI (Visualiser)</option>
-              <option value="javagui">Java GUI</option>
-              <option value="scratch">Scratch (Blocks)</option>
+              <option value="python">Python (opens the Studio)</option>
+              <option value="javagui">Java Basics (practice)</option>
               <option value="whiteboard">Whiteboard</option>
             </select>
           </div>
@@ -739,7 +696,7 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
             ) : (
               <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
             )}
-            <span>{running ? 'Compiling…' : 'Run'}</span>
+            <span>{running ? 'Running…' : 'Run'}</span>
           </button>
         </div>
       </div>
@@ -748,19 +705,7 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
       <div className="wb-sandbox-grid">
         {/* Left Panel: Editor Area */}
         <div className="wb-sandbox-left-panel">
-          {wbMode === 'pythongui' || wbMode === 'scratch' ? (
-            <div className="wb-embedded-visualizer">
-              {wbMode === 'scratch' ? (
-                <LearnMode reportCode={(c) => (reportedCodeRef.current.learn = c)} />
-              ) : (
-                <PythonLab reportCode={(c) => (reportedCodeRef.current.python = c)} />
-              )}
-            </div>
-          ) : wbMode === 'python' ? (
-            <div className="wb-embedded-visualizer">
-              <PythonLab reportCode={(c) => (reportedCodeRef.current.python = c)} />
-            </div>
-          ) : (
+          {(
             <div className="wb-editor-container-card">
               {/* File Tab Header */}
               <div className="wb-editor-tab-header">
@@ -994,7 +939,8 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
                 {wbMode === 'webdev' ? (
                   hasRun ? (
                     <iframe
-                      ref={iframeRef}
+                      srcDoc={preview}
+                      sandbox="allow-scripts allow-modals allow-forms"
                       title="Web Preview"
                       className="wb-preview-iframe"
                     />
@@ -1003,11 +949,11 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
                       <div className="wb-placeholder-badge">
                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" strokeWidth="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
                       </div>
-                      <h3>Ready to Preview Your Code</h3>
-                      <p>Click below to compile and execute your application live in the browser.</p>
+                      <h3>Your page will show here</h3>
+                      <p>Press Run to see your page here.</p>
                       <button className="wb-green-run-btn wb-placeholder-run-btn" onClick={handleRun}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                        <span>Run Project</span>
+                        <span>Run</span>
                       </button>
                     </div>
                   )
@@ -1023,11 +969,11 @@ function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string)
                       <div className="wb-placeholder-badge">
                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" strokeWidth="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
                       </div>
-                      <h3>Ready to Preview Your Code</h3>
-                      <p>Click below to compile and execute your application live in the browser.</p>
+                      <h3>Your page will show here</h3>
+                      <p>Press Run to see your page here.</p>
                       <button className="wb-green-run-btn wb-placeholder-run-btn" onClick={handleRun}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                        <span>Run Project</span>
+                        <span>Run</span>
                       </button>
                     </div>
                   )

@@ -77,15 +77,13 @@ print("The biggest number is", biggest)`,
     tag: 'SORT',
     grade: 'Grades 6–8',
     description: 'Watch bars swap places until the list is sorted small to big.',
-    code: `# Bubble sort: swap neighbours until it's sorted
+    code: `# Bubble sort: swap neighbors until it's sorted
 nums = [5, 2, 8, 1, 9, 3]
 n = len(nums)
 for i in range(n):
     for j in range(n - 1 - i):
         if nums[j] > nums[j + 1]:
-            temp = nums[j]
-            nums[j] = nums[j + 1]
-            nums[j + 1] = temp
+            nums[j], nums[j + 1] = nums[j + 1], nums[j]
 print("Sorted:", nums)`,
   },
   {
@@ -104,6 +102,48 @@ for i in range(8):
     b = next`,
   },
   {
+    id: 'function',
+    title: 'My Own Command',
+    tag: 'FUNCTION',
+    grade: 'Grades 4–6',
+    description: 'Teach the computer a new command, then use it.',
+    code: `# Make a new command with def
+def area(width, height):
+    answer = width * height
+    return answer
+
+small = area(3, 4)
+big = area(10, 6)
+print("Small garden:", small)
+print("Big garden:", big)`,
+  },
+  {
+    id: 'recursion',
+    title: 'Family of Calls',
+    tag: 'TREE',
+    grade: 'Grades 7–8',
+    description: 'A function that calls itself, drawn as a tree.',
+    code: `# Watch the tree of calls grow
+def fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+print("fib(4) is", fib(4))`,
+  },
+  {
+    id: 'letters',
+    title: 'Letter Counter',
+    tag: 'DICT',
+    grade: 'Grades 6–8',
+    description: 'Count letters with a dictionary.',
+    code: `word = "banana"
+counts = {}
+for letter in word:
+    counts[letter] = counts.get(letter, 0) + 1
+print(counts)`,
+  },
+  {
     id: 'turtle_star',
     title: 'Glowing Star',
     tag: 'TURTLE',
@@ -111,9 +151,11 @@ for i in range(8):
     description: 'Use the turtle to draw a glowing 5-point star.',
     code: `# Draw a glowing 5-pointed star!
 color("#22d3ee")
+begin_fill()
 for i in range(5):
     forward(80)
     right(144)
+end_fill()
 print("Star complete!")`,
   },
   {

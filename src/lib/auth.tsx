@@ -1,145 +1,105 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-  ReactNode,
-} from 'react'
-import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signOut,
-  onAuthStateChanged,
-  updateProfile,
-  User,
-} from 'firebase/auth'
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore'
-import { auth, db } from './firebase'
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { onProgress, getProgress, statsOf, switchAccount } from './progress'
 
 export interface GradeNextUser {
   uid: string
   displayName: string
   email: string
   role: 'student' | 'mentor'
-  streak: number
-  xp: number
-  exercisesDone: number
-  joinedAt: Date | null
 }
 
 interface AuthContextValue {
   user: GradeNextUser | null
-  firebaseUser: User | null
   loading: boolean
   login: (email: string, password: string) => Promise<void>
   register: (name: string, email: string, password: string, role: 'student' | 'mentor') => Promise<void>
   logout: () => Promise<void>
-  updateUserXP: (xpDelta: number) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
+// Firebase is large, so it loads in the background after the page is on screen.
+const firebase = async () => {
+  const [{ auth, db }, a, f] = await Promise.all([import('./firebase'), import('firebase/auth'), import('firebase/firestore')])
+  return { auth, db, a, f }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null)
   const [user, setUser] = useState<GradeNextUser | null>(null)
   const [loading, setLoading] = useState(true)
 
-  // Fetch user profile from Firestore
-  const fetchUserProfile = useCallback(async (fbUser: User) => {
-    try {
-      const snap = await getDoc(doc(db, 'users', fbUser.uid))
-      if (snap.exists()) {
-        const data = snap.data()
+  useEffect(() => {
+    let stop = () => {}
+    let gone = false
+    firebase().then(({ auth, db, a, f }) => {
+      if (gone) return
+      stop = a.onAuthStateChanged(auth, async (fb) => {
+        if (!fb) {
+          switchAccount(null)
+          setUser(null)
+          setLoading(false)
+          return
+        }
+        let data: Record<string, unknown> = {}
+        try {
+          data = (await f.getDoc(f.doc(db, 'users', fb.uid))).data() ?? {}
+        } catch { /* offline: use what is on this device */ }
+        if (auth.currentUser?.uid !== fb.uid) return
+        switchAccount(fb.uid, data.progress)
         setUser({
-          uid: fbUser.uid,
-          displayName: data.displayName ?? fbUser.displayName ?? 'Student',
-          email: fbUser.email ?? '',
-          role: data.role ?? 'student',
-          streak: data.streak ?? 0,
-          xp: data.xp ?? 0,
-          exercisesDone: data.exercisesDone ?? 0,
-          joinedAt: data.joinedAt?.toDate() ?? null,
+          uid: fb.uid,
+          displayName: String(data.displayName ?? fb.displayName ?? 'Student'),
+          email: fb.email ?? '',
+          role: data.role === 'mentor' ? 'mentor' : 'student',
         })
-      }
-    } catch {
-      // Firestore not configured yet — use basic profile
-      setUser({
-        uid: fbUser.uid,
-        displayName: fbUser.displayName ?? 'Student',
-        email: fbUser.email ?? '',
-        role: 'student',
-        streak: 0,
-        xp: 0,
-        exercisesDone: 0,
-        joinedAt: null,
+        setLoading(false)
       })
-    }
+    }).catch(() => setLoading(false))
+    return () => { gone = true; stop() }
   }, [])
 
+  // Copy progress to the account a moment after it changes.
+  const uid = user?.uid
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      setFirebaseUser(fbUser)
-      if (fbUser) {
-        await fetchUserProfile(fbUser)
-      } else {
-        setUser(null)
-      }
-      setLoading(false)
-    })
-    return unsub
-  }, [fetchUserProfile])
+    if (!uid) return
+    let timer = 0
+    const push = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(async () => {
+        const { db, f } = await firebase()
+        const p = getProgress()
+        const { xp, streak, solved } = statsOf(p)
+        await f.setDoc(f.doc(db, 'users', uid), { xp, streak, exercisesDone: solved, progress: p }, { merge: true })
+      }, 2500)
+    }
+    push()
+    const off = onProgress(push)
+    return () => { off(); window.clearTimeout(timer) }
+  }, [uid])
 
   const login = useCallback(async (email: string, password: string) => {
-    const cred = await signInWithEmailAndPassword(auth, email, password)
-    await fetchUserProfile(cred.user)
-  }, [fetchUserProfile])
-
-  const register = useCallback(async (
-    name: string,
-    email: string,
-    password: string,
-    role: 'student' | 'mentor',
-  ) => {
-    const cred = await createUserWithEmailAndPassword(auth, email, password)
-    await updateProfile(cred.user, { displayName: name })
-    const profile: Record<string, unknown> = {
-      displayName: name,
-      email,
-      role,
-      streak: 0,
-      xp: 0,
-      exercisesDone: 0,
-      joinedAt: serverTimestamp(),
-    }
-    try {
-      await setDoc(doc(db, 'users', cred.user.uid), profile)
-    } catch {
-      // Firestore unavailable — continue anyway
-    }
-    await fetchUserProfile(cred.user)
-  }, [fetchUserProfile])
-
-  const logout = useCallback(async () => {
-    await signOut(auth)
-    setUser(null)
-    setFirebaseUser(null)
+    const { auth, a } = await firebase()
+    await a.signInWithEmailAndPassword(auth, email, password)
   }, [])
 
-  const updateUserXP = useCallback(async (xpDelta: number) => {
-    if (!user) return
-    const newXP = Math.max(0, user.xp + xpDelta)
-    setUser((u) => u ? { ...u, xp: newXP } : u)
+  const register = useCallback(async (name: string, email: string, password: string, role: 'student' | 'mentor') => {
+    const { auth, db, a, f } = await firebase()
+    const cred = await a.createUserWithEmailAndPassword(auth, email, password)
+    await a.updateProfile(cred.user, { displayName: name })
     try {
-      await setDoc(doc(db, 'users', user.uid), { xp: newXP }, { merge: true })
-    } catch { /* offline */ }
-  }, [user])
+      // No email here: the leaderboard reads this collection.
+      await f.setDoc(f.doc(db, 'users', cred.user.uid), { displayName: name, role, joinedAt: f.serverTimestamp() }, { merge: true })
+    } catch { /* saved again with the next progress update */ }
+    setUser((u) => (u ? { ...u, displayName: name, role } : u))
+  }, [])
 
-  return (
-    <AuthContext.Provider value={{ user, firebaseUser, loading, login, register, logout, updateUserXP }}>
-      {children}
-    </AuthContext.Provider>
-  )
+  const logout = useCallback(async () => {
+    const { auth, a } = await firebase()
+    await a.signOut(auth)
+  }, [])
+
+  const value = useMemo(() => ({ user, loading, login, register, logout }), [user, loading, login, register, logout])
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
 export function useAuth() {

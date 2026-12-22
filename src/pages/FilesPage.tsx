@@ -1,16 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-export type FolderColor = 'purple' | 'cyan' | 'green' | 'red' | 'amber' | 'white'
-
-export interface SavedFile {
-  id: string
-  name: string
-  language: 'python' | 'learn'
-  code: string
-  starred?: boolean
-  color?: FolderColor
-}
+import { FILES_KEY, FolderColor, SavedFile } from '../lib/files'
 
 export const FOLDER_COLORS: { name: FolderColor; hex: string; label: string }[] = [
   { name: 'purple', hex: '#8E5BFF', label: 'Purple' },
@@ -21,7 +12,7 @@ export const FOLDER_COLORS: { name: FolderColor; hex: string; label: string }[] 
   { name: 'white', hex: '#E2E8F0', label: 'White' },
 ]
 
-const STARTER_FILES: SavedFile[] = [
+export const STARTER_FILES: SavedFile[] = [
   {
     id: 'sample-1',
     name: 'Bubble Sort Visualiser.py',
@@ -59,7 +50,7 @@ const STARTER_FILES: SavedFile[] = [
 export default function FilesPage() {
   const navigate = useNavigate()
   const [files, setFiles] = useState<SavedFile[]>(() => {
-    const local = localStorage.getItem('gradenext_user_files')
+    const local = localStorage.getItem(FILES_KEY)
     if (local) {
       try {
         return JSON.parse(local)
@@ -87,21 +78,8 @@ export default function FilesPage() {
   const [starBurstId, setStarBurstId] = useState<string | null>(null)
 
   useEffect(() => {
-    localStorage.setItem('gradenext_user_files', JSON.stringify(files))
+    localStorage.setItem(FILES_KEY, JSON.stringify(files))
   }, [files])
-
-  // Global shortcut (Cmd+K / Ctrl+K) to focus search
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault()
-        const inputEl = document.querySelector('.files-search-input.inline') as HTMLInputElement
-        if (inputEl) inputEl.focus()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
 
   const toggleStar = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -160,11 +138,7 @@ export default function FilesPage() {
 
   const openFile = (file: SavedFile) => {
     if (editingFileId || colorPickerFileId) return
-    if (file.language === 'python') {
-      navigate('/workbench')
-    } else {
-      navigate('/', { state: { code: file.code } })
-    }
+    navigate('/visualiser', { state: { code: file.code, mode: file.language, name: file.name.replace(/\.py$/, '') } })
   }
 
   // Instant Live Drag & Drop Handlers

@@ -180,12 +180,18 @@ export function speakText(
   try {
     window.speechSynthesis.cancel() // Stop previous speech
     const cleanText = text
-      .replace(/["']/g, '')
-      .replace(/=/g, ' equals ')
+      .replace(/["'“”]/g, '')
       .replace(/!=/g, ' is not equal to ')
       .replace(/==/g, ' is equal to ')
+      .replace(/>=/g, ' is at least ')
+      .replace(/<=/g, ' is at most ')
+      .replace(/ \* /g, ' times ')
+      .replace(/ - /g, ' minus ')
+      .replace(/ \/ /g, ' divided by ')
+      .replace(/=/g, ' equals ')
       .replace(/>/g, ' is greater than ')
       .replace(/</g, ' is less than ')
+      .replace(/_/g, ' ')
 
     const utterance = new SpeechSynthesisUtterance(cleanText)
     utterance.lang = 'en-US' // Explicitly enforce US American English

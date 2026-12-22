@@ -1,0 +1,304 @@
+// The practice challenges. Expected answers are never typed in by hand: the
+// grader runs each `solution` and compares the learner's program with it.
+
+import { Value } from '../lang/types'
+
+export type Check =
+  // Printed output must match, also when the given variables get new values.
+  | { type: 'output'; cases?: Record<string, Value>[] }
+  // Each call must give the same result as the solution's function.
+  | { type: 'function'; calls: string[] }
+  // The turtle drawing must have the same shape (any position or direction).
+  | { type: 'drawing' }
+
+export type Track = 'First Steps' | 'Loops' | 'Decisions' | 'Lists' | 'Functions' | 'Turtle Art'
+export type Level = 'Easy' | 'Medium' | 'Hard'
+
+export interface Challenge {
+  id: string
+  title: string
+  track: Track
+  level: Level
+  grades: string
+  goal: string
+  example?: string
+  starter: string
+  solution: string
+  hints: string[]
+  check: Check
+  mustUse?: string[]
+}
+
+export const TRACKS: { name: Track; blurb: string; color: string }[] = [
+  { name: 'First Steps', blurb: 'Print, variables and math', color: '#38BDF8' },
+  { name: 'Loops', blurb: 'Repeat without retyping', color: '#8B72FF' },
+  { name: 'Decisions', blurb: 'Make your code choose', color: '#F59E0B' },
+  { name: 'Lists', blurb: 'Store and search many things', color: '#34D399' },
+  { name: 'Functions', blurb: 'Build your own commands', color: '#FF6AC6' },
+  { name: 'Turtle Art', blurb: 'Draw with code', color: '#2DD4BF' },
+]
+
+export const XP: Record<Level, number> = { Easy: 20, Medium: 35, Hard: 50 }
+
+export const CHALLENGES: Challenge[] = [
+  // ---- First Steps ----
+  {
+    id: 'hello', title: 'Say Hello', track: 'First Steps', level: 'Easy', grades: '2–4',
+    goal: 'Print exactly: Hello, world!',
+    starter: `# Write your first line of code below\n`,
+    solution: `print("Hello, world!")`,
+    hints: ['Use the print( ) command.', 'Text goes inside quotes: print("some text")'],
+    check: { type: 'output' },
+  },
+  {
+    id: 'pizza', title: 'Pizza Party', track: 'First Steps', level: 'Easy', grades: '2–4',
+    goal: 'Each pizza has 8 slices. Print how many slices there are in total.',
+    example: '3 pizzas prints 24',
+    starter: `pizzas = 3\nslices = 8\n`,
+    solution: `pizzas = 3\nslices = 8\nprint(pizzas * slices)`,
+    hints: ['The star * means multiply.', 'Print the variables multiplied together, not a number you worked out yourself.'],
+    check: { type: 'output', cases: [{ pizzas: 5 }, { pizzas: 10, slices: 6 }] },
+  },
+  {
+    id: 'name-tag', title: 'Name Tag', track: 'First Steps', level: 'Easy', grades: '3–5',
+    goal: 'Print a sentence that uses both variables, like: Maya is 9 years old',
+    starter: `name = "Maya"\nage = 9\n`,
+    solution: `name = "Maya"\nage = 9\nprint(name, "is", age, "years old")`,
+    hints: ['print( ) can show many things. Put commas between them.', 'Start with: print(name, "is", ...)'],
+    check: { type: 'output', cases: [{ name: 'Leo', age: 12 }] },
+  },
+  {
+    id: 'swap', title: 'Swap the Cups', track: 'First Steps', level: 'Medium', grades: '4–6',
+    goal: 'Swap the drinks so that cup_a holds what cup_b had, and cup_b holds what cup_a had. The print is already there.',
+    starter: `cup_a = "milk"\ncup_b = "juice"\n\n# Swap them here\n\nprint(cup_a, cup_b)`,
+    solution: `cup_a = "milk"\ncup_b = "juice"\ntemp = cup_a\ncup_a = cup_b\ncup_b = temp\nprint(cup_a, cup_b)`,
+    hints: ['If you pour b into a first, the milk is lost. You need a third cup.', 'Start with: temp = cup_a'],
+    check: { type: 'output', cases: [{ cup_a: 'tea', cup_b: 'water' }] },
+  },
+  {
+    id: 'time', title: 'Movie Time', track: 'First Steps', level: 'Medium', grades: '4–6',
+    goal: 'Turn minutes into hours and minutes. Print the hours, then the minutes that are left over, on one line.',
+    example: '135 minutes prints 2 15',
+    starter: `minutes = 135\n`,
+    solution: `minutes = 135\nprint(minutes // 60, minutes % 60)`,
+    hints: ['// divides and throws away the leftover. 135 // 60 is 2.', '% gives only the leftover. 135 % 60 is 15.'],
+    check: { type: 'output', cases: [{ minutes: 59 }, { minutes: 240 }] },
+  },
+
+  // ---- Loops ----
+  {
+    id: 'count-up', title: 'Count to Ten', track: 'Loops', level: 'Easy', grades: '2–4',
+    goal: 'Use a loop to print the numbers 1 to 10, one on each line.',
+    starter: `for i in range(5):\n    print(i)`,
+    solution: `for i in range(1, 11):\n    print(i)`,
+    hints: ['range(5) starts at 0. range(1, 5) starts at 1.', 'range stops just before the last number.'],
+    check: { type: 'output' }, mustUse: ['for', 'while'],
+  },
+  {
+    id: 'times-table', title: 'Times Table', track: 'Loops', level: 'Easy', grades: '3–5',
+    goal: 'Print the times table for n, from 1 to 5, like: 7 x 1 = 7',
+    starter: `n = 7\n\nfor i in range(1, 6):\n    print(n, "x", i)`,
+    solution: `n = 7\nfor i in range(1, 6):\n    print(n, "x", i, "=", n * i)`,
+    hints: ['The line is almost done. It is missing "=" and the answer.', 'The answer is n * i.'],
+    check: { type: 'output', cases: [{ n: 4 }, { n: 12 }] }, mustUse: ['for', 'while'],
+  },
+  {
+    id: 'sum-to-n', title: 'Sum It Up', track: 'Loops', level: 'Medium', grades: '4–6',
+    goal: 'Add all the numbers from 1 to n and print only the final total.',
+    example: 'n = 5 prints 15, because 1+2+3+4+5 = 15',
+    starter: `n = 5\ntotal = 0\n`,
+    solution: `n = 5\ntotal = 0\nfor i in range(1, n + 1):\n    total = total + i\nprint(total)`,
+    hints: ['Loop with range(1, n + 1).', 'Inside the loop, add i to total. Print after the loop, with no spaces in front.'],
+    check: { type: 'output', cases: [{ n: 10 }, { n: 100 }] },
+  },
+  {
+    id: 'triangle', title: 'Star Triangle', track: 'Loops', level: 'Medium', grades: '4–7',
+    goal: 'Print a triangle of stars with the given number of rows. Row 1 has 1 star, row 2 has 2, and so on.',
+    starter: `rows = 4\n`,
+    solution: `rows = 4\nfor i in range(1, rows + 1):\n    print("*" * i)`,
+    hints: ['Text can be multiplied: "*" * 3 gives ***', 'Loop from 1 to rows and print that many stars.'],
+    check: { type: 'output', cases: [{ rows: 1 }, { rows: 7 }] },
+  },
+  {
+    id: 'piggy-bank', title: 'Piggy Bank', track: 'Loops', level: 'Hard', grades: '5–8',
+    goal: 'You save 1 dollar in week 1, 2 in week 2, 4 in week 3, doubling every week. Print how many weeks it takes until you have at least the goal.',
+    example: 'goal = 10 prints 4, because 1+2+4+8 = 15',
+    starter: `goal = 10\nsaved = 0\ncoin = 1\nweeks = 0\n`,
+    solution: `goal = 10\nsaved = 0\ncoin = 1\nweeks = 0\nwhile saved < goal:\n    saved += coin\n    coin *= 2\n    weeks += 1\nprint(weeks)`,
+    hints: ['You do not know how many rounds you need, so use while.', 'Keep going while saved < goal.', 'Each round: add coin to saved, double coin, add 1 to weeks.'],
+    check: { type: 'output', cases: [{ goal: 1 }, { goal: 1000 }] },
+  },
+
+  // ---- Decisions ----
+  {
+    id: 'ride', title: 'Roller Coaster', track: 'Decisions', level: 'Easy', grades: '3–5',
+    goal: 'Riders must be at least 48 inches tall. Print Ride! if they can go, or Too short if they cannot.',
+    starter: `height = 50\n`,
+    solution: `height = 50\nif height >= 48:\n    print("Ride!")\nelse:\n    print("Too short")`,
+    hints: ['"At least" means bigger than or equal: >=', 'Use if ... : and else:'],
+    check: { type: 'output', cases: [{ height: 48 }, { height: 47 }] },
+  },
+  {
+    id: 'even-odd', title: 'Even or Odd', track: 'Decisions', level: 'Easy', grades: '3–5',
+    goal: 'Print even if the number is even, or odd if it is odd.',
+    starter: `number = 7\n`,
+    solution: `number = 7\nif number % 2 == 0:\n    print("even")\nelse:\n    print("odd")`,
+    hints: ['Even numbers have no leftover when you divide by 2.', 'Check: number % 2 == 0'],
+    check: { type: 'output', cases: [{ number: 10 }, { number: 0 }] },
+  },
+  {
+    id: 'grade', title: 'Grade Maker', track: 'Decisions', level: 'Medium', grades: '5–7',
+    goal: 'Print the letter grade: A for 90 and up, B for 80 and up, C for 70 and up, and F for anything lower.',
+    starter: `score = 85\n`,
+    solution: `score = 85\nif score >= 90:\n    print("A")\nelif score >= 80:\n    print("B")\nelif score >= 70:\n    print("C")\nelse:\n    print("F")`,
+    hints: ['Check the highest grade first.', 'Use elif for the middle grades.'],
+    check: { type: 'output', cases: [{ score: 90 }, { score: 79 }, { score: 12 }] },
+  },
+  {
+    id: 'leap', title: 'Leap Year', track: 'Decisions', level: 'Hard', grades: '6–8',
+    goal: 'Print True for a leap year and False otherwise. Leap years divide by 4, but years that divide by 100 only count if they also divide by 400.',
+    example: '2024 is True, 1900 is False, 2000 is True',
+    starter: `year = 2024\n`,
+    solution: `year = 2024\nprint((year % 4 == 0 and year % 100 != 0) or year % 400 == 0)`,
+    hints: ['"Divides by 4" is year % 4 == 0.', 'Join rules with and / or.', 'A comparison is already True or False, so you can print it.'],
+    check: { type: 'output', cases: [{ year: 1900 }, { year: 2000 }, { year: 2023 }] },
+  },
+  {
+    id: 'fizzbuzz', title: 'FizzBuzz', track: 'Decisions', level: 'Hard', grades: '6–8',
+    goal: 'Count from 1 to n. For multiples of 3 print Fizz, for multiples of 5 print Buzz, for both print FizzBuzz, and otherwise print the number.',
+    starter: `n = 15\n`,
+    solution: `n = 15\nfor i in range(1, n + 1):\n    if i % 15 == 0:\n        print("FizzBuzz")\n    elif i % 3 == 0:\n        print("Fizz")\n    elif i % 5 == 0:\n        print("Buzz")\n    else:\n        print(i)`,
+    hints: ['Check the "both" rule first.', 'A number that divides by 3 and 5 also divides by 15.'],
+    check: { type: 'output', cases: [{ n: 5 }, { n: 31 }] },
+  },
+
+  // ---- Lists ----
+  {
+    id: 'first-last', title: 'First and Last', track: 'Lists', level: 'Easy', grades: '3–5',
+    goal: 'Print the first animal and the last animal on one line.',
+    starter: `animals = ["cat", "dog", "fox", "owl"]\n`,
+    solution: `animals = ["cat", "dog", "fox", "owl"]\nprint(animals[0], animals[-1])`,
+    hints: ['Lists start counting at 0.', 'Position -1 is always the last one.'],
+    check: { type: 'output', cases: [{ animals: ['ant', 'bee'] }] },
+  },
+  {
+    id: 'biggest', title: 'Find the Biggest', track: 'Lists', level: 'Medium', grades: '5–7',
+    goal: 'Print the biggest number in the list. Try it with a loop, without using max( ).',
+    starter: `numbers = [3, 9, 2, 8, 5]\nbiggest = numbers[0]\n`,
+    solution: `numbers = [3, 9, 2, 8, 5]\nbiggest = numbers[0]\nfor n in numbers:\n    if n > biggest:\n        biggest = n\nprint(biggest)`,
+    hints: ['Look at every number with a loop.', 'If a number is bigger than biggest, remember it instead.'],
+    check: { type: 'output', cases: [{ numbers: [-5, -2, -9] }, { numbers: [1, 2, 3, 40] }] }, mustUse: ['for', 'while'],
+  },
+  {
+    id: 'evens', title: 'Only the Evens', track: 'Lists', level: 'Medium', grades: '5–7',
+    goal: 'Make a new list with only the even numbers, then print that list.',
+    starter: `numbers = [4, 7, 10, 3, 8]\nevens = []\n`,
+    solution: `numbers = [4, 7, 10, 3, 8]\nevens = []\nfor n in numbers:\n    if n % 2 == 0:\n        evens.append(n)\nprint(evens)`,
+    hints: ['Loop over the numbers and check n % 2 == 0.', 'Add to the list with evens.append(n).'],
+    check: { type: 'output', cases: [{ numbers: [1, 3, 5] }, { numbers: [2, 2, 9, 6] }] },
+  },
+  {
+    id: 'word-count', title: 'Letter Counter', track: 'Lists', level: 'Hard', grades: '6–8',
+    goal: 'Count how many times each letter appears in the word. Print the dictionary.',
+    example: '"noon" prints {\'n\': 2, \'o\': 2}',
+    starter: `word = "banana"\ncounts = {}\n`,
+    solution: `word = "banana"\ncounts = {}\nfor letter in word:\n    counts[letter] = counts.get(letter, 0) + 1\nprint(counts)`,
+    hints: ['A dictionary stores a number for each letter.', 'counts.get(letter, 0) gives 0 if the letter is new.', 'Set counts[letter] to that number plus 1.'],
+    check: { type: 'output', cases: [{ word: 'noon' }, { word: 'code' }] },
+  },
+  {
+    id: 'bubble', title: 'Sorting Machine', track: 'Lists', level: 'Hard', grades: '6–8',
+    goal: 'Sort the list from small to big by swapping neighbors, then print it. Watch your bars slide into place!',
+    starter: `nums = [5, 2, 8, 1, 9, 3]\nn = len(nums)\n`,
+    solution: `nums = [5, 2, 8, 1, 9, 3]\nn = len(nums)\nfor i in range(n):\n    for j in range(n - 1 - i):\n        if nums[j] > nums[j + 1]:\n            nums[j], nums[j + 1] = nums[j + 1], nums[j]\nprint(nums)`,
+    hints: ['You need a loop inside a loop.', 'Compare nums[j] with nums[j + 1].', 'Swap with: nums[j], nums[j + 1] = nums[j + 1], nums[j]'],
+    check: { type: 'output', cases: [{ nums: [3, 2, 1] }, { nums: [4, 4, 0, 7] }] }, mustUse: ['for', 'while'],
+  },
+
+  // ---- Functions ----
+  {
+    id: 'double', title: 'Double Maker', track: 'Functions', level: 'Easy', grades: '4–6',
+    goal: 'Finish the function so that double(n) gives back n times 2.',
+    starter: `def double(n):\n    return n\n\nprint(double(4))`,
+    solution: `def double(n):\n    return n * 2\n\nprint(double(4))`,
+    hints: ['return gives an answer back.', 'The answer should be n * 2.'],
+    check: { type: 'function', calls: ['double(4)', 'double(0)', 'double(-7)', 'double(150)'] },
+  },
+  {
+    id: 'area', title: 'Garden Area', track: 'Functions', level: 'Easy', grades: '4–6',
+    goal: 'Write a function area(width, height) that gives back the area of a rectangle.',
+    starter: `def area(width, height):\n    pass\n\nprint(area(3, 4))`,
+    solution: `def area(width, height):\n    return width * height\n\nprint(area(3, 4))`,
+    hints: ['pass means "do nothing". Replace it.', 'Area is width times height. Do not forget return.'],
+    check: { type: 'function', calls: ['area(3, 4)', 'area(10, 1)', 'area(7, 7)'] },
+  },
+  {
+    id: 'palindrome', title: 'Mirror Words', track: 'Functions', level: 'Medium', grades: '6–8',
+    goal: 'Write is_mirror(word). It gives back True if the word reads the same backwards, like level, and False if not.',
+    starter: `def is_mirror(word):\n    pass\n\nprint(is_mirror("level"))`,
+    solution: `def is_mirror(word):\n    return word == word[::-1]\n\nprint(is_mirror("level"))`,
+    hints: ['word[::-1] gives the word backwards.', 'Compare the word with its backwards version using ==.'],
+    check: { type: 'function', calls: ['is_mirror("level")', 'is_mirror("code")', 'is_mirror("noon")', 'is_mirror("a")'] },
+  },
+  {
+    id: 'factorial', title: 'Factorial', track: 'Functions', level: 'Medium', grades: '6–8',
+    goal: 'Write factorial(n), which multiplies all the numbers from 1 to n. factorial(0) is 1.',
+    example: 'factorial(4) is 1 x 2 x 3 x 4 = 24',
+    starter: `def factorial(n):\n    pass\n\nprint(factorial(4))`,
+    solution: `def factorial(n):\n    if n <= 1:\n        return 1\n    return n * factorial(n - 1)\n\nprint(factorial(4))`,
+    hints: ['You can use a loop, or let the function call itself.', 'factorial(n) is n * factorial(n - 1).', 'Stop when n is 0 or 1 and give back 1.'],
+    check: { type: 'function', calls: ['factorial(4)', 'factorial(0)', 'factorial(1)', 'factorial(7)'] },
+  },
+  {
+    id: 'binary-search', title: 'Guess in the Middle', track: 'Functions', level: 'Hard', grades: '7–8',
+    goal: 'Write find(items, target) for a sorted list. Always look in the middle and throw away the wrong half. Give back the position, or -1 if it is not there.',
+    starter: `def find(items, target):\n    low = 0\n    high = len(items) - 1\n    return -1\n\nprint(find([1, 3, 5, 7, 9, 11], 9))`,
+    solution: `def find(items, target):\n    low = 0\n    high = len(items) - 1\n    while low <= high:\n        mid = (low + high) // 2\n        if items[mid] == target:\n            return mid\n        elif items[mid] < target:\n            low = mid + 1\n        else:\n            high = mid - 1\n    return -1\n\nprint(find([1, 3, 5, 7, 9, 11], 9))`,
+    hints: ['Loop while low <= high.', 'The middle is (low + high) // 2.', 'If the middle is too small, move low to mid + 1. If it is too big, move high to mid - 1.'],
+    check: { type: 'function', calls: ['find([1, 3, 5, 7, 9, 11], 9)', 'find([1, 3, 5, 7, 9, 11], 1)', 'find([2, 4, 6], 5)', 'find([], 3)', 'find([8], 8)'] },
+  },
+
+  // ---- Turtle Art ----
+  {
+    id: 'square', title: 'Draw a Square', track: 'Turtle Art', level: 'Easy', grades: '2–5',
+    goal: 'Draw a square with sides of 80.',
+    starter: `forward(80)\nright(90)\n`,
+    solution: `for i in range(4):\n    forward(80)\n    right(90)`,
+    hints: ['A square has 4 sides. Repeat the two lines 4 times.', 'Try: for i in range(4):'],
+    check: { type: 'drawing' },
+  },
+  {
+    id: 'turtle-triangle', title: 'Triangle Turn', track: 'Turtle Art', level: 'Easy', grades: '3–6',
+    goal: 'Draw a triangle with 3 equal sides of 100.',
+    starter: `for i in range(3):\n    forward(100)\n    right(90)`,
+    solution: `for i in range(3):\n    forward(100)\n    right(120)`,
+    hints: ['The turtle must turn a full circle, 360 degrees, in 3 turns.', '360 divided by 3 is 120.'],
+    check: { type: 'drawing' },
+  },
+  {
+    id: 'staircase', title: 'Staircase', track: 'Turtle Art', level: 'Medium', grades: '4–7',
+    goal: 'Draw 4 stairs. Each stair goes 30 up and 30 across.',
+    starter: `forward(30)\nright(90)\nforward(30)\n`,
+    solution: `for i in range(4):\n    forward(30)\n    right(90)\n    forward(30)\n    left(90)`,
+    hints: ['After going across, turn left so the turtle faces up again.', 'Repeat one whole stair 4 times.'],
+    check: { type: 'drawing' },
+  },
+  {
+    id: 'star', title: 'Five-Point Star', track: 'Turtle Art', level: 'Medium', grades: '5–8',
+    goal: 'Draw a star with 5 points and lines of 120.',
+    starter: `for i in range(5):\n    forward(120)\n`,
+    solution: `for i in range(5):\n    forward(120)\n    right(144)`,
+    hints: ['A star turns around twice: 720 degrees in 5 turns.', '720 divided by 5 is 144.'],
+    check: { type: 'drawing' },
+  },
+  {
+    id: 'square-spiral', title: 'Square Spiral', track: 'Turtle Art', level: 'Hard', grades: '6–8',
+    goal: 'Draw a spiral with 12 lines. The first line is 10 long and each new line is 10 longer. Turn 90 degrees after each line.',
+    starter: `size = 10\n`,
+    solution: `size = 10\nfor i in range(12):\n    forward(size)\n    right(90)\n    size += 10`,
+    hints: ['Use a loop with 12 rounds.', 'Go forward by size, turn, then make size 10 bigger.'],
+    check: { type: 'drawing' },
+  },
+]
+
+export const findChallenge = (id: string | undefined) => CHALLENGES.find((c) => c.id === id)

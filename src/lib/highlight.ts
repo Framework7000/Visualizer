@@ -14,7 +14,7 @@ const BUILTINS = new Set([
   'dict', 'set', 'tuple', 'sum', 'min', 'max', 'abs', 'enumerate', 'zip',
   'map', 'filter', 'sorted', 'reversed', 'round', 'input', 'type', 'isinstance',
   'forward', 'fd', 'backward', 'bk', 'left', 'lt', 'right', 'rt', 'pen_up',
-  'penup', 'pen_down', 'pendown', 'color', 'clear',
+  'penup', 'pen_down', 'pendown', 'color', 'clear', 'circle', 'goto', 'width',
 ])
 
 function esc(s: string): string {

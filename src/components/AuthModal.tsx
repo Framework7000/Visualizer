@@ -52,7 +52,7 @@ export default function AuthModal({ open, onClose }: Props) {
               <path d="M256 40 L440 150 L256 260 L72 150 Z" fill="url(#am-grad)"/>
               <path d="M128 185 V 260 C 128 260 185 310 256 310 C 327 310 384 260 384 260 V 185" fill="url(#am-grad)" opacity="0.75"/>
             </svg>
-            <span className="auth-brand">GradeNext</span>
+            <span className="auth-brand">CodeNext</span>
           </div>
           <h2 className="auth-title">{tab === 'login' ? 'Welcome back' : 'Create account'}</h2>
         </div>
