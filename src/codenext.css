@@ -233,3 +233,4 @@ html, body, #root { background: var(--page); color: var(--ink); font-family: var
 
 /* Rounded headings and numbers, as in Pulse */
 .cx-title, .cx-page h2, .cx-home h1, .cx-sheet h3, .cx-quest-title b, .cx-fact b, .cx-ring b, .cx-empty b, .files-main-title { font-family: var(--big) !important; font-weight: 800 !important; }
+@media (min-width: 1100px) { .cx-more { display: none !important; } } @media (max-width: 1099px) { .cx-top nav .cx-wide { display: none !important; } } @media (min-width: 1100px) and (max-width: 1240px) { .cx-top { grid-template-columns: auto 1fr auto; } .cx-top nav { justify-content: center; } }

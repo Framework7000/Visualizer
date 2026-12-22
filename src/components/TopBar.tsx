@@ -54,6 +54,8 @@ export default function TopBar({ theme, onToggleTheme, soundEnabled, onToggleSou
         <Link to="/" aria-label="CodeNext home"><Logo /></Link>
         <nav aria-label="Main">
           {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.to === '/'} title={n.label} className={({ isActive }) => (isActive ? 'on' : '')}><Icon name={n.icon} /><span>{n.label}</span></NavLink>)}
+          {/* Computers show every page; phones keep these under More. */}
+          {MORE.map((n) => <NavLink key={n.to} to={n.to} title={n.label} className={({ isActive }) => `cx-wide${isActive ? ' on' : ''}`}><Icon name={n.icon} /><span>{n.label}</span></NavLink>)}
           <div className="cx-more">
             <button className={other || more ? 'on' : ''} aria-expanded={more} aria-haspopup="true" onClick={() => setMore(!more)}><Icon name={other?.icon ?? 'menu'} /><span>{other?.label ?? 'More'}</span></button>
             {more && (
