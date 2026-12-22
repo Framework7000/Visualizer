@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
+import { OutputMark } from '../components/RunIcons'
 import Bolt from '../components/Bolt'
 import Blocks from '../components/Blocks'
 import Divider from '../components/Divider'
@@ -61,14 +62,19 @@ function Quest({ c }: { c: Challenge }) {
     reset()
     setMended({ line: done.line, key: Date.now() })
   }
-  const runNow = useCallback(() => {
+  const [plain, setPlain] = useState(false) // only the output, no animation
+  useEffect(() => { if (playback.playing) setPlain(false) }, [playback.playing])
+  const start = useCallback((only: boolean) => {
     if (!allowed()) return
+    setPlain(only)
     setResult({ code, ...run(code) })
     setSheet('none')
     setPane('watch')
     addMinutes(0.1)
-    play()
-  }, [code, play, allowed])
+    if (only) reset()
+    else play()
+  }, [code, play, reset, allowed])
+  const runNow = useCallback(() => start(false), [start])
 
   function check() {
     if (!allowed()) return
@@ -143,7 +149,8 @@ function Quest({ c }: { c: Challenge }) {
           {error && sheet === 'none' && <div className="cx-error" role="status"><b>{result.errorLine ? `Line ${result.errorLine}` : 'Oops'}</b><span>{result.unsupported ? `${error} Challenges use the basics only, so try another way.` : error}</span><Bolt line={result.errorLine} onFix={fixIt} /></div>}
           <Blocks onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
-            <button className="cx-run ghost" onClick={runNow}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>Run</button>
+            <button className="cx-run ghost" aria-label="Run" onClick={runNow}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>Run</button>
+            <button className={`cx-run ghost ${plain ? 'on' : ''}`} onClick={() => start(true)} aria-pressed={plain} aria-label="Output" title="See the output without the animation"><OutputMark />Output</button>
             <button className="cx-run" onClick={check}>Check answer</button>
             <button className="cx-text-btn" onClick={() => { setHints(Math.max(1, hints)); setSheet(sheet === 'hints' ? 'none' : 'hints') }}>Hint</button>
             <button className="cx-text-btn" onClick={() => { setCode(c.starter); setSheet('none') }}>Start over</button>
@@ -151,7 +158,7 @@ function Quest({ c }: { c: Challenge }) {
         </section>
         <Divider />
         <section className="cx-right">
-          <VizPanel frames={result.frames} tree={result.tree} playback={playback} oops={result.error ? (result.errorLine ? `Line ${result.errorLine}` : 'Tap the bolt') : undefined} empty={<Bolt big line={result.errorLine} onFix={fixIt} />} />
+          <VizPanel plain={plain} frames={result.frames} tree={result.tree} playback={playback} oops={result.error ? (result.errorLine ? `Line ${result.errorLine}` : 'Tap the bolt') : undefined} empty={<Bolt big line={result.errorLine} onFix={fixIt} />} />
         </section>
       </div></div>
     </div>

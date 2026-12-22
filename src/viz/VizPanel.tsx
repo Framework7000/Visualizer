@@ -1,13 +1,14 @@
 // The right-hand side of the studio: narration, stage, output and player.
 // Everything is sized to fit one screen.
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion'
-import { ReactNode, useEffect, useMemo, useRef } from 'react'
+import { ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatValue, valueWords } from '../lang/interpreter'
 import { Frame, isDict, StepKind, TreeNode, Value } from '../lang/types'
 import { trackIds } from './barIds'
 import FitBox from './FitBox'
 import { Links, Pegs } from './Links'
 import { Bars, Chips, Dict, Fork, Grid, Pointer, Shelves, shown, Tree, TurtleView, Vars } from './pieces'
+import { fitOutput, rowsOf } from './outputFit'
 import { Look, looks } from './shapes'
 import { Playback } from './usePlayback'
 
@@ -23,15 +24,31 @@ interface Props {
   playback: Playback
   busy?: string | null // message while the Python engine is getting ready
   empty?: ReactNode
+  plain?: boolean // only the output, without the animation
   oops?: string // shown instead of the first hint when the code has a mistake
 }
 
 const INDEX_NAMES = new Set(['i', 'j', 'k', 'idx', 'index', 'pos', 'lo', 'hi', 'low', 'high', 'mid', 'left', 'right', 'start', 'end', 'min_index', 'max_index', 'pivot', 'smallest'])
 
-export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty, oops }: Props) {
+export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty, oops, plain }: Props) {
   const { index, playing, stepMs } = playback
   valueWords(java)
   const root = useRef<HTMLDivElement>(null)
+  // The room shared by the picture and the output
+  const [box, setBox] = useState({ w: 600, h: 400 })
+  useLayoutEffect(() => {
+    const el = root.current!
+    const measure = () => {
+      const taken = [...el.children].reduce((n, c) => n + (c.matches('.cx-note, .cx-player') ? (c as HTMLElement).offsetHeight : 0), 0)
+      const next = { w: el.clientWidth, h: el.clientHeight - taken }
+      setBox((b) => (b.w === next.w && b.h === next.h ? b : next))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [plain])
+  const all = useMemo(() => frames[frames.length - 1]?.output ?? [], [frames])
   const frame = frames[index] as Frame | undefined
   const ids = useMemo(() => trackIds(frames), [frames])
   const look = useMemo(() => looks(frames), [frames])
@@ -53,6 +70,7 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
   return (
     <MotionConfig reducedMotion="user" transition={{ type: 'spring', duration: move, bounce: 0.1 }}>
       <div className="cx-viz" ref={root} style={{ '--move': `${move}s` } as React.CSSProperties}>
+        {plain && !busy && frame ? <Output plain lines={all} all={all} fresh={false} room={box.h} width={box.w} images={images} /> : <>
         <Narration frame={busy ? undefined : frame} index={index} oops={oops} />
         <div className="cx-stage">
           {busy ? (
@@ -65,8 +83,9 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
             </FitBox>
           )}
         </div>
-        <Output lines={frame?.output ?? []} fresh={frame?.kind === 'print'} />
+        <Output lines={busy ? [] : frame?.output ?? []} all={all} fresh={frame?.kind === 'print'} room={box.h} width={box.w} images={[]} />
         <PlayerBar playback={playback} total={frames.length} />
+        </>}
       </div>
     </MotionConfig>
   )
@@ -205,16 +224,24 @@ function Boxes() {
   )
 }
 
-function Output({ lines, fresh }: { lines: string[]; fresh: boolean }) {
+// The printed lines. The box grows with them and the picture above gives way, so nothing scrolls.
+function Output({ lines, all, fresh, room, width, plain, images }: { lines: string[]; all: string[]; fresh: boolean; room: number; width: number; plain?: boolean; images: string[] }) {
   const body = useRef<HTMLDivElement>(null)
-  useEffect(() => { body.current?.scrollTo({ top: body.current.scrollHeight, behavior: 'smooth' }) }, [lines.length])
-  const from = Math.max(0, lines.length - 200)
+  const from = Math.max(0, lines.length - 300)
+  const now = lines.slice(from)
+  const space = plain ? room - 30 : Math.max(56, room - 176)
+  // Sized once for everything the program will print, so letters keep their size while it plays.
+  const fit = useMemo(() => fitOutput(all.slice(-300), width, space, plain ? 10 : 18), [all, width, space, plain])
+  const rows = rowsOf(now, width, fit.line, fit.cols)
+  const height = plain ? undefined : Math.min(space, Math.max(56, Math.min(rows, Math.floor(space / fit.line)) * fit.line)) + 26
+  useEffect(() => { if (!fit.fits) body.current?.scrollTo({ top: body.current.scrollHeight, behavior: 'smooth' }) }, [lines.length, fit.fits])
   return (
-    <div className={`cx-out ${fresh ? 'fresh' : ''}`}>
+    <div className={`cx-out ${plain ? 'plain' : ''}`} style={{ height }}>
       <div className="cx-out-line"><span>Output</span></div>
-      <div className="cx-out-body" ref={body} tabIndex={0} aria-label="Program output">
-        {lines.length === 0 ? <span className="dim"><b /><em>Nothing yet</em></span> : lines.slice(from).map((l, i) => <div key={from + i} className={fresh && from + i === lines.length - 1 ? 'new' : ''}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
+      <div className={`cx-out-body ${fit.fits ? '' : 'long'}`} ref={body} tabIndex={fit.fits ? undefined : 0} role="log" aria-label="Program output" style={{ fontSize: fit.line * 0.607, lineHeight: `${fit.line}px`, columnCount: fit.cols > 1 ? fit.cols : undefined }}>
+        {lines.length === 0 ? !images.length && <span className="dim"><b /><em>{plain ? 'This program prints nothing' : 'Nothing yet'}</em></span> : now.map((l, i) => <div key={from + i} className={fresh && from + i === lines.length - 1 ? 'new' : ''}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
       </div>
+      {plain && images.length > 0 && <div className="cx-out-pics">{images.map((x, i) => <img key={i} src={`data:image/png;base64,${x}`} alt={`Chart ${i + 1} made by the program`} />)}</div>}
     </div>
   )
 }

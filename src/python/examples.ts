@@ -14,7 +14,7 @@ export const PY_EXAMPLES: PyExample[] = [
     id: 'selection-sort',
     title: 'Selection Sort',
     emoji: '📊',
-    tag: 'watch it sort',
+    tag: 'Pick the smallest, again and again',
     code: `# Watch the bars sort themselves, step by step!
 def selection_sort(numbers):
     n = len(numbers)
@@ -35,7 +35,7 @@ print("Sorted:", nums)`,
     id: 'bubble-sort',
     title: 'Bubble Sort',
     emoji: '🫧',
-    tag: 'watch it sort',
+    tag: 'Swap neighbors until sorted',
     code: `# Bubble sort: swap neighbours until it's in order
 nums = [5, 2, 9, 1, 7, 3]
 n = len(nums)
@@ -47,9 +47,9 @@ print("Sorted:", nums)`,
   },
   {
     id: 'fib-tree',
-    title: 'Fibonacci (tree)',
+    title: 'Fibonacci Tree',
     emoji: '🌳',
-    tag: 'recursion tree',
+    tag: 'Every call makes two more',
     code: `# Watch the recursion tree grow and collapse!
 def fib(n):
     if n <= 1:
@@ -60,9 +60,9 @@ print("fib(6) =", fib(6))`,
   },
   {
     id: 'two-sum',
-    title: 'Two Sum (hash map)',
+    title: 'Two Sum',
     emoji: '🗂️',
-    tag: 'dictionary',
+    tag: 'Find two numbers that add up',
     code: `# Find two numbers that add up to the target — using a hash map
 def two_sum(nums, target):
     seen = {}
@@ -78,9 +78,9 @@ print("indices:", two_sum(nums, 18))`,
   },
   {
     id: 'classes',
-    title: 'Pets (classes)',
+    title: 'My Pets',
     emoji: '',
-    tag: 'classes and objects',
+    tag: 'Build your own animals',
     code: `# Make your own kind of thing
 class Pet:
     def __init__(self, name, energy):
@@ -105,7 +105,7 @@ rex.nap()`,
     id: 'turtle-flower',
     title: 'Turtle Flower',
     emoji: '',
-    tag: 'import turtle',
+    tag: 'Draw petals with a turtle',
     code: `import turtle
 
 pen = turtle.Turtle()
@@ -122,7 +122,7 @@ print("A flower!")`,
     id: 'basics',
     title: 'Python Basics',
     emoji: '🐍',
-    tag: 'No libraries',
+    tag: 'Words, numbers and lists',
     code: `# Plain Python — a quick warm-up
 def greet(name):
     return f"Hello, {name}!"
@@ -138,9 +138,9 @@ print("Sum 1..5 =", total)`,
   },
   {
     id: 'pandas',
-    title: 'Data with pandas',
+    title: 'Data Table',
     emoji: '🐼',
-    tag: 'pandas · numpy',
+    tag: 'Rows and columns of facts',
     code: `import numpy as np
 import pandas as pd
 
@@ -161,7 +161,7 @@ print("Top student:", df.loc[df["average"].idxmax(), "name"])`,
     id: 'plot',
     title: 'Draw a Chart',
     emoji: '📈',
-    tag: 'matplotlib',
+    tag: 'Turn numbers into a picture',
     code: `import numpy as np
 import matplotlib.pyplot as plt
 
@@ -181,9 +181,9 @@ print("Chart ready! 📊")`,
   },
   {
     id: 'wine-ml',
-    title: 'Wine Classifier (ML)',
+    title: 'Wine Detective',
     emoji: '🍷',
-    tag: 'scikit-learn',
+    tag: 'Teach a computer to tell wines apart',
     code: `# Machine learning: classify wines with a Decision Tree
 import pandas as pd
 from sklearn.datasets import load_wine
@@ -224,9 +224,9 @@ print(classification_report(y_test, y_pred))`,
   },
   {
     id: 'wine-plot',
-    title: 'ML + Feature Chart',
+    title: 'Best Clue Chart',
     emoji: '🌳',
-    tag: 'scikit-learn · matplotlib',
+    tag: 'See which clue helps most',
     code: `# Which features matter most for classifying wine?
 import numpy as np
 import matplotlib.pyplot as plt
