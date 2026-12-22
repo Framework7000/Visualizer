@@ -64,6 +64,11 @@ export function switchAccount(uid: string | null, saved?: unknown): void {
   set(merged)
 }
 
+// Work done on another device, read again while signed in.
+export function addSaved(uid: string, saved: unknown): void {
+  if (uid === owner && saved) set(merge(state, clean(saved)))
+}
+
 export const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
 export function addMinutes(m: number): void {

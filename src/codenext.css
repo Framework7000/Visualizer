@@ -299,3 +299,8 @@ html, body, #root { background: var(--page); color: var(--ink); font-family: var
 .cx-studio .cx-out-body.long { scrollbar-width: none; mask-image: linear-gradient(transparent, #000 26px); }
 @media (max-width: 760px) { .cx-goal ~ .cx-actions .cx-run.ghost { font-size: 0; gap: 0; padding: 0 9px; flex: none; } .cx-goal ~ .cx-actions .cx-run.ghost svg { width: 22px; height: 22px; } }
 @media (max-height: 740px) and (min-width: 761px) { .cx-tools > .cx-pick + .cx-pick .cx-pick-menu { width: 560px; grid-template-columns: 1fr 1fr; } }
+
+/* Dashboard: opens with the GradeNext account; icons stand on the page, no boxes */
+.cx-who { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; margin: -14px 0 30px; color: var(--soft); font: 700 15px var(--ui); } .cx-who span, .cx-who a { display: inline-flex; align-items: center; gap: 7px; } .cx-who svg { color: #34D399; } .cx-who a { color: var(--violet); text-decoration: none; } .cx-who a svg { color: #FBBF24; } .cx-who a:hover { text-decoration: underline; } .cx-who .cx-text-btn { margin: 0; padding: 0; width: auto; }
+.cx-dash .cx-tile { background: none; box-shadow: none; color: var(--c); width: 30px; height: 30px; } .cx-dash .cx-tile svg { width: 25px; height: 25px; }
+@media (max-width: 640px) { .cx-who { margin: -6px 0 20px; font-size: 14px; } }

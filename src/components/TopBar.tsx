@@ -24,13 +24,13 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: '/lessons', label: 'Lessons', icon: 'book' },
   { to: '/visualiser', label: 'Learn', icon: 'learn' },
   { to: '/exercises', label: 'Challenges', icon: 'quests' },
-  { to: '/dashboard', label: 'Dashboard', icon: 'dash' },
+  { to: '/workbench', label: 'Workbench', icon: 'web' },
 ]
 const MORE: typeof NAV = [
-  { to: '/workbench', label: 'Workbench', icon: 'web' },
   { to: '/whiteboard', label: 'Whiteboard', icon: 'board' },
   { to: '/files', label: 'Files', icon: 'files' },
   { to: '/leaderboard', label: 'Leaders', icon: 'leaders' },
+  { to: '/dashboard', label: 'Dashboard', icon: 'dash' },
 ]
 
 export default function TopBar({ theme, onToggleTheme, soundEnabled, onToggleSound, onShare }: Props) {

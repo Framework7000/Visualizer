@@ -1,13 +1,34 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CHALLENGES, findChallenge, TRACKS } from '../challenges/data'
 import Count from '../components/Count'
 import Icon, { IconName } from '../components/icons'
+import { SignIn } from '../components/AuthModal'
 import { useAuth } from '../lib/auth'
+import { COURSES_URL, LIVE_SITE, loadLeaders, PREVIEW } from '../lib/gradenext'
 import { dayKey, useProgress } from '../lib/progress'
 import { Ring, Stars } from './ExercisesPage'
 
+// The learner's own page: it opens with their GradeNext account.
 export default function DashboardPage() {
   const { user } = useAuth()
+  if (!user && !PREVIEW) return <div className="cx-page narrow"><h1 className="cx-title">Dashboard</h1><div className="cx-gate"><SignIn /></div></div>
+  return <Dashboard />
+}
+
+function Dashboard() {
+  const { user, synced, refresh, logout } = useAuth()
+  const [rank, setRank] = useState(0)
+  useEffect(() => {
+    if (!user) return
+    let gone = false
+    void refresh()
+    loadLeaders().then((r) => {
+      const place = [...(r.leaders ?? [])].sort((a, b) => b.xp - a.xp).findIndex((e) => String(e.id) === user.uid)
+      if (!gone) setRank(place + 1)
+    }).catch(() => { /* leaders are not on the server yet */ })
+    return () => { gone = true }
+  }, [user, refresh])
   const { progress, stats } = useProgress()
   const next = CHALLENGES.filter((c) => !progress.solved[c.id]).slice(0, 4)
   const week = Array.from({ length: 7 }, (_, i) => {
@@ -24,8 +45,19 @@ export default function DashboardPage() {
     { icon: 'clock', n: week.reduce((s, d) => s + d.mins, 0), label: 'min this week', c: '#38BDF8' },
   ]
   return (
-    <div className="cx-page">
+    <div className="cx-page cx-dash">
       <h1 className="cx-title">Good {hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'}{user && <>, <em>{user.displayName.split(' ')[0]}</em></>}</h1>
+      <div className="cx-who">
+        {user ? (
+          <>
+            <span><Icon name="check" size={18} />{synced ? 'Saved in your GradeNext account' : 'Signed in with GradeNext, saved on this device'}</span>
+            {user.grade && <span>Grade {user.grade.replace(/^grade\s*/i, '')}</span>}
+            {rank > 0 && <Link to="/leaderboard"><Icon name="leaders" size={18} />Number {rank} on Leaders</Link>}
+            {!user.hasAccess && <a href={COURSES_URL} target="_blank" rel="noopener noreferrer">Get a course to run code</a>}
+            <button className="cx-text-btn" onClick={logout}>Sign out</button>
+          </>
+        ) : <a href={LIVE_SITE} target="_blank" rel="noopener noreferrer">Preview. Sign in with GradeNext on the CodeNext site</a>}
+      </div>
       <div className="cx-facts">
         <div className="cx-level"><Ring part={stats.intoLevel / 100} size={112}><b>{stats.level}</b><small>level</small></Ring></div>
         {facts.map((f) => (

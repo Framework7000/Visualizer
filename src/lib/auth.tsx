@@ -1,12 +1,14 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { ApiError, COURSES_URL, getToken, loadProgress, PREVIEW, saveProgress, setToken, signIn, takeTokenFromUrl, whoAmI } from './gradenext'
-import { getProgress, onProgress, switchAccount } from './progress'
+import { addSaved, getProgress, onProgress, switchAccount } from './progress'
 
-export interface GradeNextUser { uid: string; displayName: string; email: string; hasAccess: boolean }
+export interface GradeNextUser { uid: string; displayName: string; email: string; grade: string; hasAccess: boolean }
 
 interface AuthContextValue {
   user: GradeNextUser | null
   loading: boolean
+  synced: boolean // progress is kept in the GradeNext account, not only on this device
+  refresh: () => Promise<void> // read the account's progress again
   offline: boolean // signed in before, but GradeNext could not be reached
   login: (email: string, password: string) => Promise<void>
   logout: () => void
@@ -20,6 +22,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<GradeNextUser | null>(null)
   const [loading, setLoading] = useState(!PREVIEW)
   const [offline, setOffline] = useState(false)
+  const [synced, setSynced] = useState(false)
   const [locked, setLocked] = useState(false)
 
   const check = useCallback(async () => {
@@ -31,8 +34,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const me = await whoAmI()
       const uid = String(me.id)
       const saved = await loadProgress().catch(() => null) // not on the server yet: use this device
+      setSynced(!!saved)
       switchAccount(uid, saved?.progress)
-      setUser({ uid, displayName: me.name || 'Student', email: me.email ?? '', hasAccess: !!me.has_access })
+      setUser({ uid, displayName: me.name || 'Student', email: me.email ?? '', grade: String(me.grade ?? ''), hasAccess: !!me.has_access })
     } catch (e) {
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) setToken(null)
       else setOffline(true)
@@ -50,7 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const push = () => {
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
-        saveProgress(getProgress()).catch((e) => { if (e instanceof ApiError && e.status === 404) off() })
+        saveProgress(getProgress()).then(() => setSynced(true)).catch((e) => { setSynced(false); if (e instanceof ApiError && e.status === 404) off() })
       }, 2500)
     }
     off = onProgress(push)
@@ -64,14 +68,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await check()
   }, [check])
 
-  const logout = useCallback(() => { setToken(null); switchAccount(null); setUser(null); setOffline(false) }, [])
+  const logout = useCallback(() => { setToken(null); switchAccount(null); setUser(null); setSynced(false); setOffline(false) }, [])
+  const refresh = useCallback(async () => {
+    if (!uid) return
+    const saved = await loadProgress().catch(() => null)
+    if (saved) { addSaved(uid, saved.progress); setSynced(true) }
+  }, [uid])
   const allowed = useCallback(() => {
     if (PREVIEW || user?.hasAccess) return true
     setLocked(true)
     return false
   }, [user])
 
-  const value = useMemo(() => ({ user, loading, offline, login, logout, retry: () => void check(), allowed }), [user, loading, offline, login, logout, check, allowed])
+  const value = useMemo(() => ({ user, loading, offline, synced, refresh, login, logout, retry: () => void check(), allowed }), [user, loading, offline, synced, refresh, login, logout, check, allowed])
   return (
     <AuthContext.Provider value={value}>
       {children}
