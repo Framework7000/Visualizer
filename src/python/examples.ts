@@ -219,7 +219,7 @@ model.fit(X_train, y_train)
 
 # Predict and evaluate
 y_pred = model.predict(X_test)
-print("\nAccuracy:", round(accuracy_score(y_test, y_pred), 3))
+print("\\nAccuracy:", round(accuracy_score(y_test, y_pred), 3))
 print(classification_report(y_test, y_pred))`,
   },
   {

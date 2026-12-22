@@ -2,7 +2,8 @@
 // for its sentence to finish, so the words always match the picture.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fireConfetti } from '../lib/confetti'
-import { soundSynth, speakText, stopSpeech } from '../lib/audio'
+import { soundSynth } from '../lib/audio'
+import { hush, say, warmUp } from '../lib/voice'
 import { Frame } from '../lang/types'
 
 const VOICE_KEY = 'gradenext:voice'
@@ -27,11 +28,17 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
   const [voice, setVoiceState] = useState(() => {
-    try { return localStorage.getItem(VOICE_KEY) === 'on' } catch { return false }
+    try { return localStorage.getItem(VOICE_KEY) !== 'off' } catch { return true }
   })
   const last = Math.max(frames.length - 1, 0)
   const at = Math.min(index, last)
   const stepMs = 850 / speed
+  const voiceRef = useRef(voice)
+  voiceRef.current = voice
+  const framesRef = useRef(frames)
+  framesRef.current = frames
+  const atRef = useRef(at)
+  atRef.current = at
   const lastRef = useRef(last)
   lastRef.current = last
 
@@ -41,6 +48,7 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
       setPlaying(false)
       if (last > 0) {
         soundSynth.playDone()
+        if (voice && speed <= 1) window.setTimeout(() => say(frames[last], () => {}), 350)
         if (celebrate) fireConfetti()
       }
       return
@@ -52,35 +60,41 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
       setIndex(at + 1)
       soundSynth.playStep()
     }
-    const canSpeak = voice && speed <= 1 && 'speechSynthesis' in window && window.speechSynthesis.getVoices().length > 0
-    if (!canSpeak || at === 0) {
+    if (!voice || speed > 1) {
       const t = window.setTimeout(next, at === 0 ? 250 : stepMs)
       return () => { done = true; window.clearTimeout(t) }
     }
     const note = frames[at].note
     const started = Date.now()
     let gap = 0
-    speakText(note, speed < 1 ? 0.75 : 0.95, 'female', () => {
-      gap = window.setTimeout(next, Math.max(120, stepMs - (Date.now() - started)))
+    // A short breath between sentences; longer at half speed.
+    say(frames[at], () => {
+      gap = window.setTimeout(next, Math.max(speed < 1 ? 700 : 220, stepMs - (Date.now() - started)))
     })
-    const failsafe = window.setTimeout(next, 2500 + note.length * 130)
+    warmUp(frames.slice(at + 1, at + 5))
+    const failsafe = window.setTimeout(next, 5000 + note.length * 150)
     return () => {
       done = true
       window.clearTimeout(gap)
       window.clearTimeout(failsafe)
-      stopSpeech()
+      hush()
     }
   }, [playing, at, last, stepMs, speed, voice, frames, celebrate])
 
   const seek = useCallback((i: number) => {
+    hush()
     setPlaying(false)
     setIndex(Math.min(Math.max(i, 0), lastRef.current))
   }, [])
   const step = useCallback((by: number) => {
     setPlaying(false)
-    setIndex((i) => Math.min(Math.max(Math.min(i, lastRef.current) + by, 0), lastRef.current))
+    const to = Math.min(Math.max(atRef.current + by, 0), lastRef.current)
+    setIndex(to)
+    // Stepping by hand reads that step out too.
+    if (voiceRef.current && to !== atRef.current) window.setTimeout(() => say(framesRef.current[to], () => {}))
   }, [])
   const play = useCallback(() => {
+    if (voiceRef.current) warmUp()
     setIndex(0)
     setPlaying(true)
   }, [])
@@ -89,12 +103,14 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
     setPlaying(false)
   }, [])
   const toggle = useCallback(() => {
+    if (voiceRef.current && !playing) warmUp()
     if (!playing && at >= last) setIndex(0)
     setPlaying(!playing)
   }, [playing, at, last])
   const setVoice = useCallback((v: boolean) => {
     setVoiceState(v)
-    if (!v) stopSpeech()
+    if (v) { warmUp(); setSpeed((s) => Math.min(s, 1)) }
+    else hush()
     try { localStorage.setItem(VOICE_KEY, v ? 'on' : 'off') } catch { /* private mode */ }
   }, [])
 

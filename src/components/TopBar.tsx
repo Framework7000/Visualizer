@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link, NavLink } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { Theme } from '../lib/prefs'
 import { useProgress } from '../lib/progress'
@@ -24,11 +24,13 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: '/lessons', label: 'Lessons', icon: 'book' },
   { to: '/visualiser', label: 'Learn', icon: 'learn' },
   { to: '/exercises', label: 'Challenges', icon: 'quests' },
+  { to: '/dashboard', label: 'Dashboard', icon: 'dash' },
+]
+const MORE: typeof NAV = [
   { to: '/workbench', label: 'Workbench', icon: 'web' },
   { to: '/whiteboard', label: 'Whiteboard', icon: 'board' },
   { to: '/files', label: 'Files', icon: 'files' },
   { to: '/leaderboard', label: 'Leaders', icon: 'leaders' },
-  { to: '/dashboard', label: 'Dashboard', icon: 'dash' },
 ]
 
 export default function TopBar({ theme, onToggleTheme, soundEnabled, onToggleSound, onShare }: Props) {
@@ -36,12 +38,31 @@ export default function TopBar({ theme, onToggleTheme, soundEnabled, onToggleSou
   const { stats } = useProgress()
   const [authOpen, setAuthOpen] = useState(false)
   const [profile, setProfile] = useState(false)
+  const [more, setMore] = useState(false)
+  const { pathname } = useLocation()
+  const other = MORE.find((n) => pathname.startsWith(n.to))
+  useEffect(() => setMore(false), [pathname])
+  useEffect(() => {
+    if (!more) return
+    const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setMore(false) }
+    window.addEventListener('keydown', close)
+    return () => window.removeEventListener('keydown', close)
+  }, [more])
   return (
     <>
       <header className="cx-top">
         <Link to="/" aria-label="CodeNext home"><Logo /></Link>
         <nav aria-label="Main">
           {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.to === '/'} title={n.label} className={({ isActive }) => (isActive ? 'on' : '')}><Icon name={n.icon} /><span>{n.label}</span></NavLink>)}
+          <div className="cx-more">
+            <button className={other || more ? 'on' : ''} aria-expanded={more} aria-haspopup="true" onClick={() => setMore(!more)}><Icon name={other?.icon ?? 'menu'} /><span>{other?.label ?? 'More'}</span></button>
+            {more && (
+              <>
+                <div className="cx-shade" onClick={() => setMore(false)} />
+                <div className="cx-more-menu">{MORE.map((n) => <NavLink key={n.to} to={n.to} onClick={() => setMore(false)} className={({ isActive }) => (isActive ? 'on' : '')}><Icon name={n.icon} />{n.label}</NavLink>)}</div>
+              </>
+            )}
+          </div>
         </nav>
         <div className="cx-top-right">
           <button className="cx-xp" onClick={onShare} title="Share my progress">

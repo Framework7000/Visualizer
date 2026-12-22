@@ -67,3 +67,9 @@ their own classes run in the full Python engine. `tests/java/expected.json` hold
 Known limits: whole numbers do not wrap around after 2,147,483,647, decimals of 10 million and more print as 10000000.0 instead of
 1.0E7, and Scanner input, Random objects, sets, enums, records, exceptions and overloaded methods are not supported. Each gives a clear message
 (except the first two).
+
+## Voice
+
+`public/voice` holds every sentence, recorded with the American voice "Heart" of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0).
+`src/lib/spoken.ts` decides what is said. After changing it, or adding lessons, run `npx vite-node tools/voice/sentences.ts out.json` and then
+`tools/voice/record.py`; only new sentences are recorded. A learner's own code uses the same recordings, with a plainer sentence where none fits.

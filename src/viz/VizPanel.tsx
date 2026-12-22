@@ -220,9 +220,9 @@ function PlayerBar({ playback: p, total }: { playback: Playback; total: number }
         <button className="cx-ctl" onClick={() => p.step(-1)} disabled={off || p.index === 0} aria-label="Step back" title="Step back (left arrow)"><Icon d="M18 5v14L8 12zM5 5h2v14H5z" /></button>
         <button className="cx-ctl" onClick={() => p.step(1)} disabled={off || p.index >= last} aria-label="Step forward" title="Step forward (right arrow)"><Icon d="M6 5v14l10-7zM17 5h2v14h-2z" /></button>
         <span className="cx-count">{total ? p.index : 0}<i>/{last}</i></span>
-        <button className={`cx-voice ${p.voice ? 'on' : ''}`} aria-pressed={p.voice} onClick={() => p.setVoice(!p.voice)} aria-label="Read each step out loud" title={p.voice && p.speed > 1 ? 'The voice speaks at 1× and slower' : 'Read each step out loud'}>
+        <button className={`cx-voice ${p.voice ? 'on' : ''}`} aria-pressed={p.voice} onClick={() => p.setVoice(!p.voice)} aria-label="Read each step out loud" title={p.voice && p.speed > 1 ? 'The voice speaks at 1× and slower' : 'Teacher voice'}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z" />{p.voice ? <path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13" /> : <path d="M22 9l-6 6M16 9l6 6" />}</svg>
-          
+          <span>Voice</span>
         </button>
         <div className="cx-speeds" role="group" aria-label="Speed">
           {[0.5, 1, 2, 4].map((s) => <button key={s} className={p.speed === s ? 'on' : ''} aria-pressed={p.speed === s} onClick={() => p.setSpeed(s)}>{s}×</button>)}

@@ -602,16 +602,16 @@ for flip in range(20):
     side = random.choice(["heads", "tails"])
     result[side] += 1
 print(result)` },
-      { id: 'efficiency', title: 'Slow or Fast Search', idea: 'Count the looks', ref: 'AP CSP 3.17', code: `target = 90
+      { id: 'efficiency', title: 'Slow or Fast Search', idea: 'Count the looks', ref: 'AP CSP 3.17', code: `target = 27
 slow = 0
-for n in range(1, 101):
+for n in range(1, 33):
     slow += 1
     if n == target:
         break
 
 fast = 0
 low = 1
-high = 100
+high = 32
 while low <= high:
     fast += 1
     mid = (low + high) // 2
