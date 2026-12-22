@@ -204,7 +204,7 @@ export default function FilesPage() {
           <input
             type="text"
             className="files-search-input inline google-style"
-            placeholder="Search scripts, algorithms or files..."
+            placeholder="Search"
             value={search}
             onChange={e => setSearch(e.target.value)}
             onFocus={() => setSearchFocused(true)}
@@ -281,7 +281,7 @@ export default function FilesPage() {
                 {/* Folder Top Tab Curve */}
                 <div className="folder-card-tab">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                  <span className="folder-tab-label">{file.language === 'python' ? 'PYTHON 3.11' : 'LEARN ALGO'}</span>
+                  <span className="folder-tab-label">{file.language === 'python' ? 'Python' : 'Learn'}</span>
                 </div>
 
                 <div className="folder-card-header">

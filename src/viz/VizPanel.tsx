@@ -54,7 +54,7 @@ export default function VizPanel({ frames, tree, images = [], playback, busy, em
             <div className="cx-busy">{empty}</div>
           ) : (
             <FitBox watch={index} resetKey={frames} roomy={roomy}>
-              <Stage frame={frame} frames={frames} index={index} ids={ids[index] ?? {}} tree={tree} hasTurtle={hasTurtle} images={index === frames.length - 1 ? images : []} />
+              <Stage frame={frame} prev={frames[index - 1]} before={ids[index - 1] ?? {}} frames={frames} index={index} ids={ids[index] ?? {}} tree={tree} hasTurtle={hasTurtle} images={images} last={index === frames.length - 1} />
             </FitBox>
           )}
         </div>
@@ -70,7 +70,7 @@ function Narration({ frame, index }: { frame?: Frame; index: number }) {
   const loop = frame?.loop
   return (
     <div className={`cx-note k-${kind}`} aria-live="off">
-      <span className="cx-kind">{KIND[kind]}</span>
+      <span className="cx-kind" key={kind}>{KIND[kind]}</span>
       <div className="cx-note-text">
         <AnimatePresence initial={false} mode="popLayout">
           <motion.p key={index + (frame?.note ?? '')} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -14 }} title={frame?.note}>
@@ -83,6 +83,7 @@ function Narration({ frame, index }: { frame?: Frame; index: number }) {
           <code>{frame.check.text}</code>{frame.check.ok ? 'True' : 'False'}
         </motion.span>
       )}
+      {frame && frame.line > 0 && !frame.check && !loop?.total && <span className="cx-line-badge">Line {frame.line}</span>}
       {!frame?.check && loop && loop.total > 0 && kind !== 'done' && (
         <span className="cx-rounds" title={`Round ${loop.round} of ${loop.total}`}>
           {loop.total <= 10 ? Array.from({ length: loop.total }, (_, i) => <i key={i} className={i < loop.round ? 'on' : ''} />) : <em style={{ '--p': loop.round / loop.total } as React.CSSProperties} />}
@@ -93,8 +94,9 @@ function Narration({ frame, index }: { frame?: Frame; index: number }) {
   )
 }
 
-function Stage({ frame, frames, index, ids, tree, hasTurtle, images }: {
-  frame: Frame; frames: Frame[]; index: number; ids: Record<string, number[]>; tree: TreeNode[]; hasTurtle: boolean; images: string[]
+function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, images, last }: {
+  frame: Frame; prev?: Frame; frames: Frame[]; index: number; ids: Record<string, number[]>; before: Record<string, number[]>
+  tree: TreeNode[]; hasTurtle: boolean; images: string[]; last: boolean
 }) {
   const entries = Object.entries(frame.vars)
   const hot = frame.changed ?? []
@@ -122,17 +124,26 @@ function Stage({ frame, frames, index, ids, tree, hasTurtle, images }: {
   }
   return (
     <>
-      {images.length > 0 && <div className="cx-charts">{images.map((img, i) => <motion.img key={i} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} src={`data:image/png;base64,${img}`} alt={`Chart ${i + 1}`} />)}</div>}
-      {!showTree && !!frame.stack?.length && <div className="cx-stack">{frame.stack.map((s, i) => <motion.span key={`${i}${s}`} initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }}>{s}( )</motion.span>)}</div>}
+      {images.length > 0 && (
+        <div className="cx-charts">
+          {images.map((img, i) => (
+            <figure key={i} className={last ? 'ready' : ''} style={{ '--done': index / Math.max(1, frames.length - 1) } as React.CSSProperties}>
+              <figcaption>{last ? 'Chart' : ''}</figcaption>
+              <div><img src={`data:image/png;base64,${img}`} alt={`Chart ${i + 1} made by the program`} /></div><i />
+            </figure>
+          ))}
+        </div>
+      )}
+      {!showTree && !!frame.stack?.length && <div className="cx-stack"><small>call stack</small>{frame.stack.map((s, i, all) => <motion.span key={`${i}${s}`} className={i === all.length - 1 ? 'now' : ''} initial={{ opacity: 0, y: -26, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }}>{s}()</motion.span>)}</div>}
       {hasTurtle && <TurtleView frames={frames} index={index} />}
       {showTree && <Tree nodes={tree} index={index} active={frame.nodeId ?? -1} />}
       {images.length === 0 && lists.map(([name, v]) => {
-        const p = { name, ids: ids[name] ?? [], accesses: frame.accesses, pointers: pointersFor(name, v), hot: hot.includes(name) }
+        const p = { name, ids: ids[name] ?? [], before: before[name], check: frame.check, finale: last, accesses: frame.accesses, pointers: pointersFor(name, v), hot: hot.includes(name) }
         if (isGrid(v)) return <Grid key={name} name={name} rows={v as Value[][]} hot={p.hot} />
         return isBars(v) ? <Bars key={name} values={v as number[]} {...p} /> : <Chips key={name} values={v} {...p} />
       })}
       {images.length === 0 && dicts.length > 0 && <div className="cx-dicts">{dicts.map(([name, v]) => isDict(v) && <Dict key={name} name={name} dict={v} hot={hot.includes(name)} />)}</div>}
-      {images.length === 0 && plain.length > 0 && <Vars items={plain} hot={hot} pointerColor={color} />}
+      {(images.length === 0 || !last) && plain.length > 0 && <Vars items={plain.slice(0, 12)} before={prev?.vars ?? {}} step={index} hot={hot} pointerColor={color} />}
     </>
   )
 }
@@ -156,9 +167,9 @@ function Output({ lines }: { lines: string[] }) {
   const from = Math.max(0, lines.length - 200)
   return (
     <div className="cx-out">
-      <header>Output{lines.length > 0 && <small>{lines.length} line{lines.length === 1 ? '' : 's'}</small>}</header>
+      <header><i /><i /><i /><span>Output</span></header>
       <div className="cx-out-body" ref={body} tabIndex={0} aria-label="Program output">
-        {lines.length === 0 ? <span className="dim">Printed text shows up here</span> : lines.slice(from).map((l, i) => <div key={from + i}>{l || ' '}</div>)}
+        {lines.length === 0 ? <span className="dim"><b /></span> : lines.slice(from).map((l, i) => <div key={from + i}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
       </div>
     </div>
   )
@@ -170,24 +181,27 @@ function PlayerBar({ playback: p, total }: { playback: Playback; total: number }
   const last = Math.max(total - 1, 0)
   const off = total < 2
   return (
-    <div className="cx-player">
-      <button className="cx-play" onClick={p.toggle} disabled={off} aria-label={p.playing ? 'Pause' : 'Play'} title={p.playing ? 'Pause (Space)' : 'Play (Space)'}>
-        <Icon d={p.playing ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l14 8-14 8z'} />
-      </button>
-      <button className="cx-ctl" onClick={() => p.step(-1)} disabled={off || p.index === 0} aria-label="Step back" title="Step back (left arrow)"><Icon d="M18 5v14L8 12zM5 5h2v14H5z" /></button>
-      <button className="cx-ctl" onClick={() => p.step(1)} disabled={off || p.index >= last} aria-label="Step forward" title="Step forward (right arrow)"><Icon d="M6 5v14l10-7zM17 5h2v14h-2z" /></button>
-      <input
-        type="range" min={0} max={last} value={p.index} disabled={off} onChange={(e) => p.seek(Number(e.target.value))}
-        aria-label="Steps" style={{ '--p': `${last ? (p.index / last) * 100 : 0}%` } as React.CSSProperties}
-      />
-      <span className="cx-count">{total ? p.index : 0}<i>/{last}</i></span>
-      <div className="cx-speeds" role="group" aria-label="Speed">
-        {[0.5, 1, 2, 4].map((s) => <button key={s} className={p.speed === s ? 'on' : ''} aria-pressed={p.speed === s} onClick={() => p.setSpeed(s)}>{s}×</button>)}
+    <div className="cx-player" style={{ '--p': last ? p.index / last : 0 } as React.CSSProperties}>
+      <div className="cx-scrub">
+        <i /><b />
+        <input type="range" min={0} max={last} value={p.index} disabled={off} onChange={(e) => p.seek(Number(e.target.value))} aria-label="Steps" />
       </div>
-      <button className={`cx-voice ${p.voice ? 'on' : ''}`} aria-pressed={p.voice} onClick={() => p.setVoice(!p.voice)} title={p.voice && p.speed > 1 ? 'The voice speaks at 1× and slower' : 'Read each step out loud'}>
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z" />{p.voice ? <path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13" /> : <path d="M22 9l-6 6M16 9l6 6" />}</svg>
-        Voice
-      </button>
+      <div className="cx-controls">
+        <button className={`cx-play ${p.playing ? 'live' : ''}`} onClick={p.toggle} disabled={off} aria-label={p.playing ? 'Pause' : 'Play'} title={p.playing ? 'Pause (Space)' : 'Play (Space)'}>
+          <Icon d={p.playing ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4l14 8-14 8z'} />
+        </button>
+        <button className="cx-ctl" onClick={() => p.seek(0)} disabled={off || p.index === 0} aria-label="Restart" title="Back to the start"><Icon d="M12 5v14L3 12zM21 5v14l-9-7z" /></button>
+        <button className="cx-ctl" onClick={() => p.step(-1)} disabled={off || p.index === 0} aria-label="Step back" title="Step back (left arrow)"><Icon d="M18 5v14L8 12zM5 5h2v14H5z" /></button>
+        <button className="cx-ctl" onClick={() => p.step(1)} disabled={off || p.index >= last} aria-label="Step forward" title="Step forward (right arrow)"><Icon d="M6 5v14l10-7zM17 5h2v14h-2z" /></button>
+        <span className="cx-count">{total ? p.index : 0}<i>/{last}</i></span>
+        <button className={`cx-voice ${p.voice ? 'on' : ''}`} aria-pressed={p.voice} onClick={() => p.setVoice(!p.voice)} aria-label="Read each step out loud" title={p.voice && p.speed > 1 ? 'The voice speaks at 1× and slower' : 'Read each step out loud'}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z" />{p.voice ? <path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13" /> : <path d="M22 9l-6 6M16 9l6 6" />}</svg>
+          
+        </button>
+        <div className="cx-speeds" role="group" aria-label="Speed">
+          {[0.5, 1, 2, 4].map((s) => <button key={s} className={p.speed === s ? 'on' : ''} aria-pressed={p.speed === s} onClick={() => p.setSpeed(s)}>{s}×</button>)}
+        </div>
+      </div>
     </div>
   )
 }

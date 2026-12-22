@@ -1,6 +1,8 @@
+import { Reorder } from 'framer-motion'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import Blocks from '../components/Blocks'
+import Divider from '../components/Divider'
 import { EXAMPLES } from '../lang/examples'
 import { run } from '../lang/interpreter'
 import { Frame, TreeNode } from '../lang/types'
@@ -30,10 +32,25 @@ const LISTS = {
   python: PY_EXAMPLES.map((e) => ({ id: e.id, title: e.title, sub: e.tag, code: e.code })),
 }
 
+const Ico = ({ d }: { d: string }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+
 function quick(code: string): Shown {
   const r = run(code)
   if (r.unsupported) return { code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' }
   return { code, frames: r.frames, tree: r.tree, images: [], error: r.error, errorLine: r.errorLine, engine: 'learn' }
+}
+
+const ORDER_KEY = 'gradenext:tab-order'
+// The learner's own tab order; new programs go to the end.
+function loadOrders(): Record<ModeName, string[]> {
+  let saved: Partial<Record<ModeName, string[]>> = {}
+  try { saved = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '{}') ?? {} } catch { /* use the default */ }
+  const fix = (m: ModeName) => {
+    const ids = LISTS[m].map((e) => e.id)
+    const mine = Array.isArray(saved[m]) ? [...new Set(saved[m])].filter((id) => ids.includes(id)) : []
+    return [...mine, ...ids.filter((id) => !mine.includes(id))]
+  }
+  return { learn: fix('learn'), python: fix('python') }
 }
 
 const waiting = (code: string): Shown => ({ code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' })
@@ -47,14 +64,22 @@ export default function VisualiserPage() {
   const [title, setTitle] = useState(() => asked?.name ?? LISTS[mode].find((e) => e.code === code)?.title ?? 'My program')
   const [shownRun, setShownRun] = useState<Shown>(() => (mode === 'learn' ? quick(code) : waiting(code)))
   const [busy, setBusy] = useState<string | null>(null)
-  const [menu, setMenu] = useState(false)
   const [toast, setToast] = useState('')
   const [naming, setNaming] = useState<string | null>(null)
   const [pane, setPane] = useState<'code' | 'watch'>('code')
   const editor = useRef<EditorHandle>(null)
+  const tabs = useRef<HTMLDivElement>(null)
   const job = useRef(0)
   const playback = usePlayback(shownRun.frames)
   const { play, reset } = playback
+  const dragged = useRef(false)
+  const [orders, setOrders] = useState(loadOrders)
+  const order = orders[mode]
+  const reorder = (next: string[]) => {
+    const all = { ...orders, [mode]: next }
+    setOrders(all)
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(all)) } catch { /* private mode */ }
+  }
 
   const show = useCallback((next: Shown) => {
     job.current++
@@ -69,7 +94,6 @@ export default function VisualiserPage() {
     setCodeState(next.code)
     setTitle(next.title)
     show(m === 'learn' ? quick(next.code) : waiting(next.code))
-    setMenu(false)
   }, [mode, show])
 
   // Opened from Files, the command palette or a challenge
@@ -89,6 +113,13 @@ export default function VisualiserPage() {
     const t = window.setTimeout(() => setToast(''), 2400)
     return () => window.clearTimeout(t)
   }, [toast])
+
+  // Keep the open tab in view
+  useEffect(() => {
+    const row = tabs.current
+    const tab = row?.querySelector<HTMLElement>('.on')
+    if (row && tab) row.scrollTo({ left: tab.offsetLeft - row.clientWidth / 2 + tab.offsetWidth / 2, behavior: 'smooth' })
+  }, [title, mode])
 
   // While typing, get the steps ready after a short pause.
   useEffect(() => {
@@ -154,20 +185,10 @@ export default function VisualiserPage() {
   return (
     <div className="cx-studio">
       <div className="cx-tools">
-        <div className="cx-seg" role="group" aria-label="Mode">
-          <button className={mode === 'learn' ? 'on' : ''} aria-pressed={mode === 'learn'} onClick={() => switchMode('learn')}>Learn</button>
-          <button className={mode === 'python' ? 'on' : ''} aria-pressed={mode === 'python'} onClick={() => switchMode('python')}>Real Python</button>
-        </div>
-        <div className="cx-menu-wrap">
-          <button className="cx-menu-btn" aria-expanded={menu} onClick={() => setMenu(!menu)}><small>{original && original.code !== code ? 'Edited' : 'Program'}</small><b>{title}</b><i /></button>
-          {menu && (
-            <>
-              <div className="cx-shade" onClick={() => setMenu(false)} />
-              <div className="cx-menu">
-                {LISTS[mode].map((e) => <button key={e.id} className={e.title === title ? 'on' : ''} onClick={() => open({ code: e.code, title: e.title })}><b>{e.title}</b><small>{e.sub}</small></button>)}
-              </div>
-            </>
-          )}
+        <div className="cx-mode" role="group" aria-label="Mode">
+          <i className={mode} />
+          <button aria-pressed={mode === 'learn'} className={mode === 'learn' ? 'on' : ''} onClick={() => switchMode('learn')}><Ico d="M22 10v6M2 10l10-5 10 5-10 5zM6 12v5c3 3 9 3 12 0v-5" />Learn</button>
+          <button aria-pressed={mode === 'python'} className={mode === 'python' ? 'on' : ''} onClick={() => switchMode('python')}><Ico d="M4 17l6-6-6-6M12 19h8" />Real Python</button>
         </div>
         <div className="cx-tools-right">
           <button className="cx-text-btn" onClick={() => setNaming(title)}>Save</button>
@@ -178,24 +199,38 @@ export default function VisualiserPage() {
           <button className={pane === 'watch' ? 'on' : ''} onClick={() => setPane('watch')}>Watch</button>
         </div>
       </div>
-
+      <div className="cx-window">
+      <div className="cx-tabs" ref={tabs} role="group" aria-label="Examples">
+        {!original && <button className="on">{title}</button>}
+        <Reorder.Group axis="x" as="div" values={order} onReorder={reorder}>
+          {order.map((id) => {
+            const e = LISTS[mode].find((x) => x.id === id)!
+            return (
+              <Reorder.Item as="div" key={id} value={id} onDragStart={() => { dragged.current = true }} onDragEnd={() => window.setTimeout(() => { dragged.current = false }, 50)} whileDrag={{ scale: 1.08, zIndex: 3 }}>
+                <button className={e.title === title ? 'on' : ''} title={e.sub} onClick={() => !dragged.current && open({ code: e.code, title: e.title })}>{e.title}</button>
+              </Reorder.Item>
+            )
+          })}
+        </Reorder.Group>
+      </div>
       <div className={`cx-body show-${pane}`}>
         <section className="cx-left">
           <Editor ref={editor} code={code} onChange={setCodeState} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} />
           {error && <div className="cx-error" role="status"><b>{shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Oops'}</b><span>{error}</span></div>}
-          <Blocks onPick={(s) => editor.current?.insertBlock(s)} />
+          <Blocks onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run" onClick={runNow} disabled={!!busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{busy ? 'Working…' : 'Run'}</button>
             {original && original.code !== code && <button className="cx-text-btn" onClick={() => open({ code: original.code, title: original.title })}>Reset example</button>}
-            <span className="cx-engine">{shownRun.engine === 'learn' ? 'Instant engine' : 'Full Python engine'}</span>
           </div>
         </section>
+        <Divider />
         <section className="cx-right">
           <VizPanel
             frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
-            empty={error ? <><b>Something needs fixing</b><span>{shownRun.errorLine ? `Look at line ${shownRun.errorLine}.` : ''} {error}</span></> : <><b>Press Run</b><span>Python will record every step, then play it back.</span></>}
+            empty={error ? <><b>Something needs fixing</b><span>{shownRun.errorLine ? `Look at line ${shownRun.errorLine}.` : ''} {error}</span></> : <><b className="cx-press">Press <em>Run</em></b></>}
           />
         </section>
+      </div>
       </div>
       {naming !== null && (
         <div className="cx-find-back" onClick={() => setNaming(null)}>

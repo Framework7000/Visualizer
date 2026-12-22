@@ -29,13 +29,13 @@ export interface Challenge {
   mustUse?: string[]
 }
 
-export const TRACKS: { name: Track; blurb: string; color: string }[] = [
-  { name: 'First Steps', blurb: 'Print, variables and math', color: '#38BDF8' },
-  { name: 'Loops', blurb: 'Repeat without retyping', color: '#8B72FF' },
-  { name: 'Decisions', blurb: 'Make your code choose', color: '#F59E0B' },
-  { name: 'Lists', blurb: 'Store and search many things', color: '#34D399' },
-  { name: 'Functions', blurb: 'Build your own commands', color: '#FF6AC6' },
-  { name: 'Turtle Art', blurb: 'Draw with code', color: '#2DD4BF' },
+export const TRACKS: { name: Track; icon: 'steps' | 'loop' | 'fork' | 'list' | 'func' | 'turtle'; blurb: string; color: string }[] = [
+  { name: 'First Steps', icon: 'steps', blurb: 'Print, variables and math', color: '#38BDF8' },
+  { name: 'Loops', icon: 'loop', blurb: 'Repeat without retyping', color: '#8B72FF' },
+  { name: 'Decisions', icon: 'fork', blurb: 'Make your code choose', color: '#F59E0B' },
+  { name: 'Lists', icon: 'list', blurb: 'Store and search many things', color: '#34D399' },
+  { name: 'Functions', icon: 'func', blurb: 'Build your own commands', color: '#FF6AC6' },
+  { name: 'Turtle Art', icon: 'turtle', blurb: 'Draw with code', color: '#2DD4BF' },
 ]
 
 export const XP: Record<Level, number> = { Easy: 20, Medium: 35, Hard: 50 }

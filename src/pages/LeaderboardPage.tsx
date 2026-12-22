@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import Icon from '../components/icons'
+import { Cap } from '../components/Logo'
 import { useAuth } from '../lib/auth'
 import type { LeaderboardEntry } from '../lib/firestore'
 
@@ -18,26 +20,28 @@ export default function LeaderboardPage() {
     return () => { gone = true; window.clearTimeout(slow); stop() }
   }, [user?.uid])
 
-  const top = entries?.[0]?.xp || 1
-  const mine = user && entries ? entries.findIndex((e) => e.uid === user.uid) + 1 : 0
+  const podium = entries && entries.length >= 3 ? [entries[1], entries[0], entries[2]] : null
+  const rest = entries && podium ? entries.slice(3) : entries ?? []
   return (
     <div className="cx-page narrow">
-      <header className="cx-head"><div><h1>Leaderboard</h1><p>{mine > 0 ? `You are number ${mine}.` : 'Every challenge you solve earns XP.'}</p></div></header>
+      <h1 className="cx-title">Leaders</h1>
       {failed && !entries ? (
-        <div className="cx-empty"><b>The leaderboard could not load</b><span>{user ? 'Check your connection and try again.' : 'Sign in to see it, or check your connection.'}</span></div>
+        <div className="cx-empty"><Icon name="leaders" size={64} /><b>Not available right now</b><span>{user ? 'Check your internet and try again.' : 'Sign in to see the leaders.'}</span></div>
       ) : entries === null ? (
-        <div className="cx-empty"><span>Loading…</span></div>
+        <div className="cx-empty"><Cap size={84} draw /></div>
       ) : entries.length === 0 ? (
-        <div className="cx-empty"><b>No scores yet. Be the first!</b><span>Sign in and solve a challenge to get on the board.</span><Link className="cx-run" to="/exercises">See challenges</Link></div>
+        <div className="cx-empty"><Icon name="star" size={64} /><b>Be the first!</b><span>Sign in and solve a challenge.</span><Link className="cx-run" to="/exercises">Challenges</Link></div>
       ) : (
-        <ol className="cx-board">
-          {entries.map((e, i) => (
-            <li key={e.uid} className={`${e.uid === user?.uid ? 'me' : ''} p${i + 1}`}>
-              <span className="pos">{i + 1}</span><b>{e.name}{e.uid === user?.uid && <em>You</em>}</b>
-              <small>{e.solved} solved</small><i><em style={{ width: `${(e.xp / top) * 100}%` }} /></i><strong>{e.xp} XP</strong>
-            </li>
-          ))}
-        </ol>
+        <>
+          {podium && (
+            <div className="cx-podium">
+              {podium.map((e, i) => <div key={e.uid} className={`p${[2, 1, 3][i]}`}><span>{e.name.charAt(0)}</span><b>{e.name}</b><em>{e.xp}</em><i>{[2, 1, 3][i]}</i></div>)}
+            </div>
+          )}
+          <ol className="cx-board">
+            {rest.map((e, i) => <li key={e.uid} className={e.uid === user?.uid ? 'me' : ''}><span>{i + (podium ? 4 : 1)}</span><b>{e.name}</b><small><Icon name="flame" size={16} />{e.streak}</small><small><Icon name="check" size={16} />{e.solved}</small><strong>{e.xp}</strong></li>)}
+          </ol>
+        </>
       )}
     </div>
   )

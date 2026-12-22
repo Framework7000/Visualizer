@@ -12,11 +12,48 @@ const BLOCKS: [string, string, string][] = [
   ['color', 'color("#FF6AC6")', 'c6'],
 ]
 
-export default function Blocks({ onPick }: { onPick: (snippet: string) => void }) {
+interface Props {
+  onPick: (snippet: string) => void
+  onDrag: (x: number, y: number) => void
+  onDrop: (x: number, y: number, snippet: string) => void
+}
+
+// Click a block to add it, or drag it onto the exact line.
+export default function Blocks({ onPick, onDrag, onDrop }: Props) {
+  function grab(e: React.PointerEvent, code: string, color: string) {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const [x0, y0] = [e.clientX, e.clientY]
+    let ghost: HTMLDivElement | null = null
+    const move = (ev: PointerEvent) => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 7) return
+        ghost = document.createElement('div')
+        ghost.className = `cx-ghost ${color}`
+        ghost.textContent = code
+        document.body.appendChild(ghost)
+      }
+      ghost.style.transform = `translate(${ev.clientX + 16}px, ${ev.clientY + 14}px)`
+      onDrag(ev.clientX, ev.clientY)
+    }
+    const end = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      if (ghost) {
+        ghost.remove()
+        onDrop(ev.type === 'pointercancel' ? -1 : ev.clientX, ev.clientY, code)
+      } else if (ev.type === 'pointerup') onPick(code)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+  }
   return (
-    <div className="cx-blocks" aria-label="Code blocks">
-      <span>Add</span>
-      <div>{BLOCKS.map(([label, code, c]) => <button key={label} className={c} title={code} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(code)}>{label}</button>)}</div>
+    <div className="cx-blocks" role="group" aria-label="Code blocks: click to add, or drag into your code">
+      {BLOCKS.map(([label, code, c]) => (
+        <button key={label} className={c} title={code} onPointerDown={(e) => grab(e, code, c)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(code) } }}>{label}</button>
+      ))}
     </div>
   )
 }

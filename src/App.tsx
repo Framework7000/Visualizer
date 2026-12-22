@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, MemoryRouter, Navigate, Route, Routes } from 'react-router-dom'
 import CommandPalette from './components/CommandPalette'
+import { Cap } from './components/Logo'
 import PortalLayout from './components/PortalLayout'
 import ShareModal from './components/ShareModal'
 import { soundSynth } from './lib/audio'
@@ -48,7 +49,7 @@ export default function App() {
   return (
     <AuthProvider>
       <Router>
-        <Suspense fallback={<div className="cx-loading" />}>
+        <Suspense fallback={<div className="cx-loading"><Cap size={84} draw /></div>}>
           <Routes>
             <Route element={<PortalLayout theme={theme} onToggleTheme={toggleTheme} soundEnabled={sound} onToggleSound={toggleSound} onShare={() => setShareOpen(true)} />}>
               <Route index element={<HomePage />} />

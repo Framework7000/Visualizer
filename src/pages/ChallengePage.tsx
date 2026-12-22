@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
 import Blocks from '../components/Blocks'
+import Divider from '../components/Divider'
 import { Challenge, CHALLENGES, findChallenge, XP } from '../challenges/data'
 import { grade, GradeResult } from '../challenges/grade'
 import { run } from '../lang/interpreter'
@@ -75,7 +76,7 @@ function Quest({ c }: { c: Challenge }) {
   return (
     <div className="cx-studio">
       <div className="cx-tools">
-        <Link to="/exercises" className="cx-text-btn">← All challenges</Link>
+        <Link to="/exercises" className="cx-text-btn">← Challenges</Link>
         <div className="cx-quest-title"><small>{c.track} · Grades {c.grades}</small><b>{c.title}</b></div>
         {done && <Stars n={done.stars} />}
         <div className="cx-tools-right">
@@ -88,7 +89,7 @@ function Quest({ c }: { c: Challenge }) {
         </div>
       </div>
 
-      <div className={`cx-body show-${pane}`}>
+      <div className="cx-window"><div className={`cx-body show-${pane}`}>
         <section className="cx-left">
           <div className="cx-goal"><p>{c.goal}</p>{c.example && <small>{c.example}</small>}</div>
           <div className="cx-edit-wrap">
@@ -123,7 +124,7 @@ function Quest({ c }: { c: Challenge }) {
             </AnimatePresence>
           </div>
           {error && sheet === 'none' && <div className="cx-error" role="status"><b>{result.errorLine ? `Line ${result.errorLine}` : 'Oops'}</b><span>{result.unsupported ? `${error} Challenges use the basics only, so try another way.` : error}</span></div>}
-          <Blocks onPick={(s) => editor.current?.insertBlock(s)} />
+          <Blocks onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run ghost" onClick={runNow}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>Run</button>
             <button className="cx-run" onClick={check}>Check answer</button>
@@ -131,10 +132,11 @@ function Quest({ c }: { c: Challenge }) {
             <button className="cx-text-btn" onClick={() => { setCode(c.starter); setSheet('none') }}>Start over</button>
           </div>
         </section>
+        <Divider />
         <section className="cx-right">
           <VizPanel frames={result.frames} tree={result.tree} playback={playback} empty={<><b>Something needs fixing</b><span>{error}</span></>} />
         </section>
-      </div>
+      </div></div>
     </div>
   )
 }

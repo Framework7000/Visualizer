@@ -50,7 +50,7 @@ function safeUUID(): string {
 
 function drawGrid(ctx: CanvasRenderingContext2D, w: number, h: number, pan: { x: number; y: number }, zoom: number, isDark: boolean) {
   ctx.clearRect(0, 0, w, h)
-  ctx.fillStyle = isDark ? '#07080E' : '#F8FAFC'
+  ctx.fillStyle = isDark ? '#0B0812' : '#FBFAFF'
   ctx.fillRect(0, 0, w, h)
 
   const step = GRID_SIZE * zoom

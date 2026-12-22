@@ -1,47 +1,37 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CHALLENGES, TRACKS, XP } from '../challenges/data'
+import { CHALLENGES, TRACKS } from '../challenges/data'
+import Icon from '../components/icons'
 import { useProgress } from '../lib/progress'
 
 export default function ExercisesPage() {
-  const { progress, stats } = useProgress()
-  const [track, setTrack] = useState<string>('All')
+  const { progress } = useProgress()
   const next = CHALLENGES.find((c) => !progress.solved[c.id])
-  const tracks = TRACKS.filter((t) => track === 'All' || t.name === track)
   return (
     <div className="cx-page">
-      <header className="cx-head">
-        <div><h1>Challenges</h1><p>Write the code, watch it run, then check your answer.</p></div>
-        <div className="cx-total">
-          <Ring part={stats.solved / CHALLENGES.length} />
-          <span><b>{stats.solved} of {CHALLENGES.length}</b> solved</span>
-          {next && <Link className="cx-run" to={`/exercises/${next.id}`}>{stats.solved ? 'Continue' : 'Start'}: {next.title}</Link>}
-        </div>
-      </header>
-      <div className="cx-filter" role="group" aria-label="Topic">
-        {['All', ...TRACKS.map((t) => t.name)].map((t) => <button key={t} className={track === t ? 'on' : ''} aria-pressed={track === t} onClick={() => setTrack(t)}>{t}</button>)}
+      <h1 className="cx-title">Challenges</h1>
+      <div className="cx-paths">
+        {TRACKS.map((t, row) => {
+          const list = CHALLENGES.filter((c) => c.track === t.name)
+          const done = list.filter((c) => progress.solved[c.id]).length
+          return (
+            <section key={t.name} className="cx-path" style={{ '--c': t.color, '--d': `${row * 70}ms` } as React.CSSProperties}>
+              <header><span className="cx-tile"><Icon name={t.icon} size={24} /></span><h2>{t.name}</h2><b>{Math.round((done / list.length) * 100)}%</b></header>
+              <div className="cx-trail" style={{ '--part': Math.max(0, done - 1) / (list.length - 1) } as React.CSSProperties}>
+                {list.map((c) => {
+                  const s = progress.solved[c.id]
+                  return (
+                    <Link key={c.id} to={`/exercises/${c.id}`} className={`${s ? 'done' : ''} ${next?.id === c.id ? 'next' : ''}`} title={`${c.level}, grades ${c.grades}`}>
+                      <i>{s ? <Icon name="check" size={30} /> : null}</i>
+                      <b>{c.title}</b>
+                      {s ? <Stars n={s.stars} /> : <small className={c.level.toLowerCase()}>{c.level}</small>}
+                    </Link>
+                  )
+                })}
+              </div>
+            </section>
+          )
+        })}
       </div>
-      {tracks.map((t) => {
-        const list = CHALLENGES.filter((c) => c.track === t.name)
-        return (
-          <section key={t.name} className="cx-track" style={{ '--c': t.color } as React.CSSProperties}>
-            <div className="cx-track-head"><h2>{t.name}</h2><span>{t.blurb}</span><small>{list.filter((c) => progress.solved[c.id]).length}/{list.length}</small></div>
-            <div className="cx-track-row">
-              {list.map((c, i) => {
-                const done = progress.solved[c.id]
-                return (
-                  <Link key={c.id} to={`/exercises/${c.id}`} className={`cx-quest ${done ? 'done' : ''} ${next?.id === c.id ? 'next' : ''}`}>
-                    <span className="cx-quest-num">{done ? '✓' : i + 1}</span>
-                    <b>{c.title}</b>
-                    <small>{c.level} · Grades {c.grades}</small>
-                    <em>{done ? <Stars n={done.stars} /> : `${XP[c.level]} XP`}</em>
-                  </Link>
-                )
-              })}
-            </div>
-          </section>
-        )
-      })}
     </div>
   )
 }
@@ -50,10 +40,11 @@ export function Stars({ n }: { n: number }) {
   return <span className="cx-stars" role="img" aria-label={`${n} of 3 stars`}>{[1, 2, 3].map((i) => <i key={i} className={i <= n ? 'on' : ''}>★</i>)}</span>
 }
 
-export function Ring({ part, size = 44 }: { part: number; size?: number }) {
+export function Ring({ part, size = 44, children }: { part: number; size?: number; children?: React.ReactNode }) {
   return (
-    <svg className="cx-ring" width={size} height={size} viewBox="0 0 44 44" aria-hidden="true">
-      <circle cx="22" cy="22" r="18" /><circle cx="22" cy="22" r="18" className="fill" pathLength={1} style={{ strokeDashoffset: 1 - Math.min(1, part) }} />
-    </svg>
+    <span className="cx-ring" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" /><circle cx="22" cy="22" r="19" className="fill" pathLength={1} style={{ '--off': 1 - Math.min(1, part) } as React.CSSProperties} /></svg>
+      {children}
+    </span>
   )
 }
