@@ -13,3 +13,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>,
 )
+
+// Let the opening screen finish its drawing, then lift it away.
+const boot = document.getElementById('boot')
+if (boot) {
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const fonts = Promise.race([document.fonts?.ready ?? Promise.resolve(), new Promise((r) => window.setTimeout(r, 2500))])
+  void fonts.then(() => window.setTimeout(() => {
+    boot.classList.add('out')
+    window.setTimeout(() => boot.remove(), 750)
+  }, calm ? 0 : Math.max(0, 2100 - performance.now())))
+}

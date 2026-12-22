@@ -2,6 +2,7 @@ import { Reorder } from 'framer-motion'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import Blocks from '../components/Blocks'
+import Bolt from '../components/Bolt'
 import Divider from '../components/Divider'
 import { EXAMPLES } from '../lang/examples'
 import { run } from '../lang/interpreter'
@@ -12,6 +13,7 @@ import { COURSES, courseOf, findLesson } from '../lessons/data'
 import { markWatched } from '../lib/lessons'
 import { saveFile } from '../lib/files'
 import { buildShareUrl, loadCode, ModeName, readSharedState, saveCode } from '../lib/prefs'
+import { fixCode } from '../lib/fix'
 import { addMinutes } from '../lib/progress'
 import { PY_EXAMPLES } from '../python/examples'
 import Editor, { EditorHandle } from '../viz/Editor'
@@ -105,6 +107,11 @@ export default function VisualiserPage() {
     try { localStorage.setItem(ORDER_KEY, JSON.stringify(all)) } catch { /* private mode */ }
   }
 
+  // The last version that worked, for the lightning button.
+  const good = useRef<string[]>([])
+  const [mended, setMended] = useState<{ line: number; key: number } | null>(null)
+  useEffect(() => { if (shownRun.engine !== 'waiting' && !shownRun.error) good.current = [shownRun.code] }, [shownRun])
+
   const show = useCallback((next: Shown) => {
     job.current++
     setBusy(null)
@@ -117,6 +124,8 @@ export default function VisualiserPage() {
     setMode(m)
     setCodeState(next.code)
     setTitle(next.title)
+    good.current = []
+    setMended(null)
     show(m !== 'python' ? quick(next.code, m === 'java') : waiting(next.code))
   }, [mode, show])
 
@@ -185,6 +194,16 @@ export default function VisualiserPage() {
     setShownRun({ code, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python' })
     if (r.frames.length > 1) play()
   }, [code, mode, play, show, allowed])
+
+  function fixIt() {
+    const java = mode === 'java'
+    const past = [...good.current, ...(original ? [original.code] : [])]
+    const done = fixCode(code, (c) => { const r = java ? runJava(c, false, 20000) : run(c, { record: false, maxSteps: 20000 }); return { error: r.error, line: r.errorLine, unsupported: r.unsupported } }, past, java)
+    if (!done) { setToast(shownRun.errorLine ? `Check line ${shownRun.errorLine}` : 'Check your code'); return }
+    setCodeState(done.code)
+    show(mode !== 'python' ? quick(done.code, java) : waiting(done.code))
+    setMended({ line: done.line, key: Date.now() })
+  }
 
   function switchMode(m: ModeName) {
     if (m === mode) return
@@ -272,8 +291,8 @@ export default function VisualiserPage() {
       </div>
       <div className={`cx-body show-${pane}`}>
         <section className="cx-left">
-          <Editor ref={editor} java={mode === 'java'} code={code} onChange={setCodeState} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} />
-          {error && <div className="cx-error" role="status"><b>{shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Oops'}</b><span>{error}</span></div>}
+          <Editor ref={editor} java={mode === 'java'} code={code} onChange={setCodeState} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} mended={mended} />
+          {error && <div className="cx-error" role="status"><b>{shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Oops'}</b><span>{error}</span><Bolt line={shownRun.errorLine} onFix={fixIt} /></div>}
           <Blocks java={mode === 'java'} onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run" onClick={runNow} disabled={!!busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{busy ? 'Working…' : 'Run'}</button>
@@ -285,7 +304,8 @@ export default function VisualiserPage() {
         <section className="cx-right">
           <VizPanel java={mode === 'java'}
             frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
-            empty={error ? <><b>Something needs fixing</b><span>{shownRun.errorLine ? `Look at line ${shownRun.errorLine}.` : ''} {error}</span></> : <><b className="cx-press">Press <em>Run</em></b></>}
+            oops={error ? (shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Tap the bolt') : undefined}
+            empty={error ? <Bolt big line={shownRun.errorLine} onFix={fixIt} /> : <><b className="cx-press">Press <em>Run</em></b></>}
           />
         </section>
       </div>

@@ -12,6 +12,39 @@
     <meta name="claude:search" content="CodeNext is a coding app for school children in grades 2 to 8. You type Python and watch it run line by line, with animated bars, variables, call trees and turtle drawings. It also has 30 checked coding challenges, a web page lab, a whiteboard and a progress page. A visual Python tutor, code visualizer and learn-to-code game.">
   </head>
   <body>
+    <!-- The opening screen: the mark draws itself while the app loads. No words. -->
+    <div id="boot" role="img" aria-label="CodeNext is loading">
+      <style>
+        #boot { --bt-page: #0B0812; --bt-ink: #F4EFFC; --bt-rail: rgb(196 176 255 / .16); position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; justify-items: center; gap: min(7vmin, 58px); overflow: hidden; background: var(--bt-page); transition: opacity .55s ease .1s; }
+        [data-theme='light'] #boot { --bt-page: #FBFAFF; --bt-ink: #1E1338; --bt-rail: rgb(60 30 120 / .12); }
+        #boot::before, #boot::after { content: ''; position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; opacity: .34; animation: bt-drift 7s ease-in-out infinite alternate; } #boot::before { left: -42vmax; top: -48vmax; background: radial-gradient(closest-side, #7C3AED, transparent); } #boot::after { right: -46vmax; bottom: -52vmax; background: radial-gradient(closest-side, #0EA5E9, transparent); animation-delay: -3s; }
+        #boot > * { position: relative; z-index: 1; } #boot svg { width: min(46vmin, 380px); overflow: visible; transition: transform .6s cubic-bezier(.6, 0, .8, .3); }
+        #boot .s { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bt-draw .75s cubic-bezier(.6, 0, .2, 1) forwards; } #boot .s2 { animation-delay: .22s; } #boot .s3 { animation-delay: .4s; }
+        #boot .base { transform-origin: 32px 40px; animation: bt-base .7s .62s cubic-bezier(.3, 1.4, .5, 1) both; }
+        #boot .tas { transform-origin: 59.5px 25px; animation: bt-tas .5s .95s cubic-bezier(.3, 1.4, .5, 1) both, bt-swing 1.7s 1.45s ease-in-out infinite; }
+        #boot .all { animation: bt-float 2.6s 1.2s ease-in-out infinite; }
+        #boot .bar { width: min(34vmin, 270px); height: 5px; border-radius: 3px; background: var(--bt-rail); overflow: hidden; } #boot .bar i { display: block; height: 100%; width: 45%; border-radius: 3px; background: linear-gradient(90deg, #8E5BFF, #38BDF8, #FF6AC6); animation: bt-run 1.25s cubic-bezier(.55, .1, .4, .95) infinite; }
+        #boot.out { opacity: 0; pointer-events: none; } #boot.out svg { transform: scale(1.7); }
+        @keyframes bt-draw { to { stroke-dashoffset: 0; } } @keyframes bt-base { from { opacity: 0; transform: translateY(12px) scale(.6); } } @keyframes bt-tas { from { opacity: 0; transform: rotate(-70deg) scale(.4); } } @keyframes bt-swing { 25% { transform: rotate(13deg); } 75% { transform: rotate(-11deg); } } @keyframes bt-float { 50% { transform: translateY(-1.6px); } } @keyframes bt-run { from { transform: translateX(-105%); } to { transform: translateX(230%); } } @keyframes bt-drift { to { transform: translate(9vmax, 7vmax); } }
+        @media (prefers-reduced-motion: reduce) { #boot *, #boot::before, #boot::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; } }
+      </style>
+      <script>try { document.documentElement.setAttribute('data-theme', localStorage.getItem('gradenext:theme') === 'light' ? 'light' : 'dark') } catch (e) { /* private mode */ }</script>
+      <svg viewBox="0 5 64 54" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <defs>
+          <linearGradient id="bt-a" x1="5" y1="8" x2="26" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#22D3EE" /><stop offset="1" stop-color="#3B82F6" /></linearGradient>
+          <linearGradient id="bt-b" x1="36" y1="8" x2="58" y2="38" gradientUnits="userSpaceOnUse"><stop stop-color="#A78BFA" /><stop offset="1" stop-color="#D946EF" /></linearGradient>
+          <linearGradient id="bt-c" x1="14" y1="42" x2="48" y2="54" gradientUnits="userSpaceOnUse"><stop stop-color="#2563EB" /><stop offset="1" stop-color="#8B5CF6" /></linearGradient>
+        </defs>
+        <g class="all">
+          <path class="base" d="M14 40v6.500C14 52 22.500 56 32 56s18-4 18-9.500V40l-14.700 8.300a6.700 6.700 0 01-6.600 0z" fill="url(#bt-c)" />
+          <path class="s" pathLength="1" d="M20.500 13L4.500 24l16 11" stroke="url(#bt-a)" stroke-width="6.6" />
+          <path class="s s2" pathLength="1" d="M35 13l-6 22" stroke="var(--bt-ink)" stroke-width="5" />
+          <path class="s s3" pathLength="1" d="M43.500 13l16 11-16 11" stroke="url(#bt-b)" stroke-width="6.6" />
+          <g class="tas"><path d="M59.500 25v16" stroke="#FBBF24" stroke-width="3.6" /><path d="M59.500 41l-3 9h6z" fill="#FBBF24" stroke="#FBBF24" stroke-width="2.6" /></g>
+        </g>
+      </svg>
+      <div class="bar"><i></i></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

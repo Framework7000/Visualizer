@@ -13,13 +13,14 @@ interface Props {
   onRun?: () => void
   activeLine: number // 1-based; 0 = none
   errorLine?: number | null
+  mended?: { line: number; key: number } | null // a line just repaired: a flash runs over it
   java?: boolean
 }
 
 const LINE = 24
 const PAD = 12
 
-export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, activeLine, errorLine, java = false }, ref) {
+export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, activeLine, errorLine, mended, java = false }, ref) {
   const count = useMemo(() => code.split('\n').length, [code])
   const html = useMemo(() => highlightCode(code, java) + '\n', [code, java])
   const opens = (l: string) => (java ? /\{\s*(\/\/.*)?$/ : /:\s*(#.*)?$/).test(l)
@@ -166,6 +167,7 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
         <div className="cx-code-back" ref={back} aria-hidden="true">
           {activeLine > 0 && <div className="cx-now" style={{ transform: `translateY(${PAD + (activeLine - 1) * LINE}px)` }}><i key={activeLine} /></div>}
           {gap !== null && <div className="cx-gap" style={{ transform: `translateY(${PAD + gap * LINE - 1.5}px)` }} />}
+          {mended && <div key={mended.key} className="cx-mended" style={{ transform: `translateY(${PAD + (mended.line - 1) * LINE}px)` }}><i /></div>}
           {!!errorLine && <div className="cx-bad" style={{ transform: `translateY(${PAD + (errorLine - 1) * LINE}px)` }} />}
           <pre className={activeLine > 0 ? 'dim' : ''} dangerouslySetInnerHTML={{ __html: html }} />
           {activeLine > 0 && <pre className="lit" style={{ clipPath: `inset(${PAD + (activeLine - 1) * LINE}px -900px calc(100% - ${PAD + activeLine * LINE}px) 0)` }} dangerouslySetInnerHTML={{ __html: html }} />}

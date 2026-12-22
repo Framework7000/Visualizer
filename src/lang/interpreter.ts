@@ -29,6 +29,7 @@ interface Scope {
 
 export interface RunOptions {
   java?: boolean // Java rules: whole division cuts off, negative positions fail
+  maxSteps?: number // give up sooner, when only trying something out
   record?: boolean // false = just run it, without building frames
   overrides?: Record<string, Value> // replace the first value given to these variables
   probes?: string[] // extra expressions to work out after the program ends
@@ -79,7 +80,10 @@ class Interpreter {
   private filling: [number, number][] | null = null
   private usedTurtle = false
 
+  private maxSteps: number
+
   constructor(opts: RunOptions) {
+    this.maxSteps = opts.maxSteps ?? MAX_STEPS
     this.record = opts.record !== false
     this.java = opts.java === true
     this.overrides = new Map(Object.entries(opts.overrides ?? {}))
@@ -153,7 +157,7 @@ class Interpreter {
   }
 
   private tick(): void {
-    if (++this.steps > MAX_STEPS) this.fail('This program never stops. Check that your loop has a way to end.')
+    if (++this.steps > this.maxSteps) this.fail('This program never stops. Check that your loop has a way to end.')
   }
 
   private print(text: string): void {

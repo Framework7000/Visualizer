@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router-dom'
+import Bolt from '../components/Bolt'
 import Blocks from '../components/Blocks'
 import Divider from '../components/Divider'
 import { Challenge, CHALLENGES, findChallenge, XP } from '../challenges/data'
@@ -9,6 +10,7 @@ import { run } from '../lang/interpreter'
 import { RunResult } from '../lang/types'
 import { soundSynth } from '../lib/audio'
 import { fireConfetti } from '../lib/confetti'
+import { fixCode } from '../lib/fix'
 import { addMinutes, markSolved, useProgress } from '../lib/progress'
 import Editor, { EditorHandle } from '../viz/Editor'
 import { usePlayback } from '../viz/usePlayback'
@@ -48,6 +50,17 @@ function Quest({ c }: { c: Challenge }) {
   }, [code, result.code, reset])
 
   const { allowed } = useAuth()
+  const good = useRef<string[]>([])
+  const [mended, setMended] = useState<{ line: number; key: number } | null>(null)
+  useEffect(() => { if (!result.error) good.current = [result.code] }, [result])
+  function fixIt() {
+    const done = fixCode(code, (x) => { const r = run(x, { record: false, maxSteps: 20000 }); return { error: r.error, line: r.errorLine, unsupported: r.unsupported } }, [...good.current, c.starter])
+    if (!done) return
+    setCode(done.code)
+    setResult({ code: done.code, ...run(done.code) })
+    reset()
+    setMended({ line: done.line, key: Date.now() })
+  }
   const runNow = useCallback(() => {
     if (!allowed()) return
     setResult({ code, ...run(code) })
@@ -97,7 +110,7 @@ function Quest({ c }: { c: Challenge }) {
         <section className="cx-left">
           <div className="cx-goal"><p>{c.goal}</p>{c.example && <small>{c.example}</small>}</div>
           <div className="cx-edit-wrap">
-            <Editor ref={editor} code={code} onChange={setCode} onRun={runNow} activeLine={line} errorLine={error ? result.errorLine : null} />
+            <Editor ref={editor} code={code} onChange={setCode} onRun={runNow} activeLine={line} errorLine={error ? result.errorLine : null} mended={mended} />
             <AnimatePresence>
               {sheet !== 'none' && (
                 <motion.div className="cx-sheet" key={sheet} initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} transition={{ type: 'spring', duration: 0.4, bounce: 0.1 }}>
@@ -127,7 +140,7 @@ function Quest({ c }: { c: Challenge }) {
               )}
             </AnimatePresence>
           </div>
-          {error && sheet === 'none' && <div className="cx-error" role="status"><b>{result.errorLine ? `Line ${result.errorLine}` : 'Oops'}</b><span>{result.unsupported ? `${error} Challenges use the basics only, so try another way.` : error}</span></div>}
+          {error && sheet === 'none' && <div className="cx-error" role="status"><b>{result.errorLine ? `Line ${result.errorLine}` : 'Oops'}</b><span>{result.unsupported ? `${error} Challenges use the basics only, so try another way.` : error}</span><Bolt line={result.errorLine} onFix={fixIt} /></div>}
           <Blocks onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run ghost" onClick={runNow}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>Run</button>
@@ -138,7 +151,7 @@ function Quest({ c }: { c: Challenge }) {
         </section>
         <Divider />
         <section className="cx-right">
-          <VizPanel frames={result.frames} tree={result.tree} playback={playback} empty={<><b>Something needs fixing</b><span>{error}</span></>} />
+          <VizPanel frames={result.frames} tree={result.tree} playback={playback} oops={result.error ? (result.errorLine ? `Line ${result.errorLine}` : 'Tap the bolt') : undefined} empty={<Bolt big line={result.errorLine} onFix={fixIt} />} />
         </section>
       </div></div>
     </div>

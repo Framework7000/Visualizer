@@ -23,11 +23,12 @@ interface Props {
   playback: Playback
   busy?: string | null // message while the Python engine is getting ready
   empty?: ReactNode
+  oops?: string // shown instead of the first hint when the code has a mistake
 }
 
 const INDEX_NAMES = new Set(['i', 'j', 'k', 'idx', 'index', 'pos', 'lo', 'hi', 'low', 'high', 'mid', 'left', 'right', 'start', 'end', 'min_index', 'max_index', 'pivot', 'smallest'])
 
-export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty }: Props) {
+export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty, oops }: Props) {
   const { index, playing, stepMs } = playback
   valueWords(java)
   const root = useRef<HTMLDivElement>(null)
@@ -52,7 +53,7 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
   return (
     <MotionConfig reducedMotion="user" transition={{ type: 'spring', duration: move, bounce: 0.1 }}>
       <div className="cx-viz" ref={root} style={{ '--move': `${move}s` } as React.CSSProperties}>
-        <Narration frame={busy ? undefined : frame} index={index} />
+        <Narration frame={busy ? undefined : frame} index={index} oops={oops} />
         <div className="cx-stage">
           {busy ? (
             <div className="cx-busy"><div className="cx-snake"><i /><i /><i /><i /><i /></div><b>{busy}</b><span>The first run takes a few seconds.</span></div>
@@ -85,16 +86,16 @@ export function ShowStage({ frames, tree, index }: { frames: Frame[]; tree: Tree
   )
 }
 
-function Narration({ frame, index }: { frame?: Frame; index: number }) {
+function Narration({ frame, index, oops }: { frame?: Frame; index: number; oops?: string }) {
   const kind = frame?.kind ?? 'start'
   const loop = frame?.loop
   return (
-    <div className={`cx-note k-${kind}`} aria-live="off">
-      <span className="cx-kind" key={kind}>{KIND[kind]}</span>
+    <div className={`cx-note k-${kind} ${oops && !frame ? 'k-oops' : ''}`} aria-live="off">
+      <span className="cx-kind" key={kind}>{oops && !frame ? 'Oops' : KIND[kind]}</span>
       <div className="cx-note-text">
         <AnimatePresence initial={false} mode="popLayout">
           <motion.p key={index + (frame?.note ?? '')} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -14 }} title={frame?.note}>
-            {frame?.note ?? 'Press Run to watch your code come alive.'}
+            {frame?.note ?? oops ?? 'Press Run to watch your code come alive.'}
           </motion.p>
         </AnimatePresence>
       </div>
@@ -212,7 +213,7 @@ function Output({ lines, fresh }: { lines: string[]; fresh: boolean }) {
     <div className={`cx-out ${fresh ? 'fresh' : ''}`}>
       <div className="cx-out-line"><span>Output</span></div>
       <div className="cx-out-body" ref={body} tabIndex={0} aria-label="Program output">
-        {lines.length === 0 ? <span className="dim"><b />Nothing printed yet</span> : lines.slice(from).map((l, i) => <div key={from + i} className={fresh && from + i === lines.length - 1 ? 'new' : ''}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
+        {lines.length === 0 ? <span className="dim"><b /><em>Nothing yet</em></span> : lines.slice(from).map((l, i) => <div key={from + i} className={fresh && from + i === lines.length - 1 ? 'new' : ''}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
       </div>
     </div>
   )

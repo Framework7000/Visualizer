@@ -21,7 +21,7 @@ const words = (s: string) => s.replace(/"[^"]*"|\b(?:True|False|None|and|or)\b|\
 
 export interface JavaResult extends RunResult { translation: Translation | null }
 
-export function runJava(source: string, record = true): JavaResult {
+export function runJava(source: string, record = true, maxSteps?: number): JavaResult {
   const none: JavaResult = { frames: [], tree: [], output: [], error: null, errorLine: null, unsupported: false, truncated: false, probes: [], translation: null }
   let t: Translation
   try {
@@ -31,7 +31,7 @@ export function runJava(source: string, record = true): JavaResult {
     return { ...none, error: 'I could not read this Java program.' }
   }
   if (t.full) return { ...none, unsupported: true, translation: t }
-  const r = run(t.python, { java: true, record })
+  const r = run(t.python, { java: true, record, maxSteps })
   return { ...r, ...point(r, t), translation: t, errorLine: r.errorLine ? t.map[r.errorLine - 1] || null : null }
 }
 

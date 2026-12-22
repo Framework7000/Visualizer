@@ -30,7 +30,7 @@ const isShared = readSharedState() !== null
 function Gate({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth()
   if (PREVIEW || user) return <>{children}</>
-  return loading ? <div className="cx-loading full"><Cap size={84} draw /></div> : <div className="cx-gate full"><SignIn /></div>
+  return loading ? <div className="cx-loading full"><Cap size={150} draw /></div> : <div className="cx-gate full"><SignIn /></div>
 }
 
 export default function App() {
@@ -60,7 +60,7 @@ export default function App() {
     <AuthProvider>
       <Gate>
       <Router>
-        <Suspense fallback={<div className="cx-loading"><Cap size={84} draw /></div>}>
+        <Suspense fallback={<div className="cx-loading"><Cap size={150} draw /></div>}>
           <Routes>
             <Route element={<PortalLayout theme={theme} onToggleTheme={toggleTheme} soundEnabled={sound} onToggleSound={toggleSound} onShare={() => setShareOpen(true)} />}>
               <Route index element={<HomePage />} />
