@@ -150,7 +150,7 @@ export function Fork({ check, step }: { check?: { text: string; ok: boolean }; s
         <path pathLength={1} className="t" d="M150 4C150 34 62 22 62 58" /><path pathLength={1} className="f" d="M150 4C150 34 238 22 238 58" />
         {check && <circle key={step} r="7" style={{ offsetPath: `path("${check.ok ? 'M150 4C150 34 62 22 62 58' : 'M150 4C150 34 238 22 238 58'}")` }} />}
       </svg>
-      <div><b className="t">True</b><b className="f">False</b></div>
+      <div><b className="t">{formatValue(true)}</b><b className="f">{formatValue(false)}</b></div>
     </div>
   )
 }
@@ -177,8 +177,8 @@ const OBJECT = /^([A-Za-z_]\w*): /
 const typeOf = (v: Value) =>
   v === null ? 'none' : typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? (Number.isInteger(v) ? 'int' : 'float') : OBJECT.test(String(v)) && String(v).length > 20 ? 'object' : 'str'
 
-export function Vars({ items, before, step, hot, pointerColor, round }: {
-  round?: { round: number; total: number }
+export function Vars({ decimals = [], items, before, step, hot, pointerColor, round }: {
+  decimals?: string[]; round?: { round: number; total: number }
   items: [string, Value][]; before: Record<string, Value>; step: number; hot: string[]; pointerColor: (n: string) => number | null
 }) {
   const letter = (name: string, v: Value) => {
@@ -206,7 +206,7 @@ export function Vars({ items, before, step, hot, pointerColor, round }: {
               <div className="cx-var-value">
                 <AnimatePresence initial={false} mode="popLayout">
                   <motion.b key={formatValue(v)} initial={{ y: 22, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -22, opacity: 0 }}>
-                    {type === 'object' ? shown(v, 230) : lit >= 0 ? [...String(v)].map((c, i) => <span key={i} className={i === lit ? 'lit' : i < lit ? 'past' : ''}>{c}</span>) : shown(v, 28)}
+                    {type === 'object' ? shown(v, 230) : lit >= 0 ? [...String(v)].map((c, i) => <span key={i} className={i === lit ? 'lit' : i < lit ? 'past' : ''}>{c}</span>) : shown(v, 28) + (decimals.includes(name) && Number.isInteger(v) ? '.0' : '')}
                   </motion.b>
                 </AnimatePresence>
               </div>

@@ -13,14 +13,16 @@ interface Props {
   onRun?: () => void
   activeLine: number // 1-based; 0 = none
   errorLine?: number | null
+  java?: boolean
 }
 
 const LINE = 24
 const PAD = 12
 
-export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, activeLine, errorLine }, ref) {
+export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, activeLine, errorLine, java = false }, ref) {
   const count = useMemo(() => code.split('\n').length, [code])
-  const html = useMemo(() => highlightCode(code) + '\n', [code])
+  const html = useMemo(() => highlightCode(code, java) + '\n', [code, java])
+  const opens = (l: string) => (java ? /\{\s*(\/\/.*)?$/ : /:\s*(#.*)?$/).test(l)
   const area = useRef<HTMLTextAreaElement>(null)
   const back = useRef<HTMLDivElement>(null)
   const gutter = useRef<HTMLDivElement>(null)
@@ -107,7 +109,7 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
       const lines = code.split('\n')
       // Match the indentation of the line above.
       const above = lines.slice(0, at).reverse().find((l) => l.trim()) ?? ''
-      const pad = /^ */.exec(above)![0] + (/:\s*(#.*)?$/.test(above) ? '    ' : '')
+      const pad = /^ */.exec(above)![0] + (opens(above) ? '    ' : '')
       const block = snippet.split('\n').map((l) => pad + l)
       if (code.trim() === '') rewrite(block)
       else rewrite([...lines.slice(0, at), ...block, ...lines.slice(at)])
@@ -118,7 +120,7 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
       const lineStart = code.lastIndexOf('\n', at - 1) + 1
       const lineEnd = code.indexOf('\n', at) < 0 ? code.length : code.indexOf('\n', at)
       const line = code.slice(lineStart, lineEnd)
-      const pad = /^ */.exec(line)![0] + (/:\s*(#.*)?$/.test(line) ? '    ' : '')
+      const pad = /^ */.exec(line)![0] + (opens(line) ? '    ' : '')
       const body = snippet.split('\n').map((l) => pad + l).join('\n')
       el.focus()
       if (line.trim() === '') el.setSelectionRange(lineStart, lineEnd)
@@ -140,7 +142,12 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
     } else if (e.key === 'Enter' && a === b) {
       // New lines keep the spaces, and add 4 more after a colon.
       e.preventDefault()
-      type('\n' + /^ */.exec(line)![0] + (/:\s*(#.*)?$/.test(line) ? '    ' : ''))
+      type('\n' + /^ */.exec(line)![0] + (opens(line) ? '    ' : ''))
+    } else if (java && e.key === '}' && a === b && /^ {4,}$/.test(line)) {
+      // A closing brace steps back to line up with its opening line.
+      e.preventDefault()
+      el.setSelectionRange(a - 4, a)
+      type('}')
     } else if (e.key === 'Backspace' && a === b && line.length > 0 && /^ +$/.test(line)) {
       e.preventDefault()
       el.setSelectionRange(a - (line.length % 4 || 4), a)

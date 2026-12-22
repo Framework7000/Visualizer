@@ -6,6 +6,8 @@ import Divider from '../components/Divider'
 import { EXAMPLES } from '../lang/examples'
 import { run } from '../lang/interpreter'
 import { Frame, TreeNode } from '../lang/types'
+import { CSA } from '../java/lessons'
+import { point, runJava } from '../java/run'
 import { COURSES, courseOf, findLesson } from '../lessons/data'
 import { markWatched } from '../lib/lessons'
 import { saveFile } from '../lib/files'
@@ -31,20 +33,21 @@ interface Shown {
 
 const LISTS = {
   learn: EXAMPLES.map((e) => ({ id: e.id, title: e.title, sub: e.grade, code: e.code })),
+  java: CSA.map((e) => ({ id: e.id, title: e.title, sub: `${e.idea} (${e.ref})`, code: e.code })),
   python: PY_EXAMPLES.map((e) => ({ id: e.id, title: e.title, sub: e.tag, code: e.code })),
 }
 
-type Item = { id: string; title: string; sub: string; code: string }
+type Item = { mode?: ModeName; id: string; title: string; sub: string; code: string }
 // The programs in the tab row: a course's lessons, or the starter programs.
 const itemsOf = (m: ModeName, course: string | null): Item[] => {
-  const c = m === 'learn' && COURSES.find((x) => x.id === course)
-  return c ? c.lessons.map((l) => ({ id: l.id, title: l.title, sub: `${l.idea} (${l.ref})`, code: l.code })) : LISTS[m]
+  const c = m !== 'python' && COURSES.find((x) => x.id === course)
+  return c ? c.lessons.map((l) => ({ mode: l.lang ?? 'learn', id: l.id, title: l.title, sub: `${l.idea} (${l.ref})`, code: l.code })) : LISTS[m]
 }
 
 const Ico = ({ d }: { d: string }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 
-function quick(code: string): Shown {
-  const r = run(code)
+function quick(code: string, java = false): Shown {
+  const r = java ? runJava(code) : run(code)
   if (r.unsupported) return { code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' }
   return { code, frames: r.frames, tree: r.tree, images: [], error: r.error, errorLine: r.errorLine, engine: 'learn' }
 }
@@ -60,7 +63,7 @@ function loadOrders(): Record<ModeName, string[]> {
     const mine = Array.isArray(saved[m]) ? [...new Set(saved[m])].filter((id) => ids.includes(id)) : []
     return [...mine, ...ids.filter((id) => !mine.includes(id))]
   }
-  return { learn: fix('learn'), python: fix('python') }
+  return { learn: fix('learn'), python: fix('python'), java: fix('java') }
 }
 
 const waiting = (code: string): Shown => ({ code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' })
@@ -78,10 +81,10 @@ export default function VisualiserPage() {
     setCourseState(id)
     try { localStorage.setItem(COURSE_KEY, id ?? '') } catch { /* private mode */ }
   }, [])
-  const [mode, setMode] = useState<ModeName>(asked?.mode ?? shared?.mode ?? 'learn')
+  const [mode, setMode] = useState<ModeName>(findLesson(asked?.lesson)?.lang ?? asked?.mode ?? shared?.mode ?? 'learn')
   const [code, setCodeState] = useState(() => findLesson(asked?.lesson)?.code ?? asked?.code ?? shared?.code ?? loadCode(mode) ?? LISTS[mode][0].code)
   const [title, setTitle] = useState(() => findLesson(asked?.lesson)?.title ?? asked?.name ?? itemsOf(mode, course).find((e) => e.code === code)?.title ?? 'My program')
-  const [shownRun, setShownRun] = useState<Shown>(() => (mode === 'learn' ? quick(code) : waiting(code)))
+  const [shownRun, setShownRun] = useState<Shown>(() => (mode !== 'python' ? quick(code, mode === 'java') : waiting(code)))
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState('')
   const [naming, setNaming] = useState<string | null>(null)
@@ -94,7 +97,7 @@ export default function VisualiserPage() {
   const dragged = useRef(false)
   const [orders, setOrders] = useState(loadOrders)
   const items = itemsOf(mode, course)
-  const order = mode === 'learn' && course ? items.map((e) => e.id) : orders[mode]
+  const order = mode !== 'python' && course ? items.map((e) => e.id) : orders[mode]
   const reorder = (next: string[]) => {
     const all = { ...orders, [mode]: next }
     setOrders(all)
@@ -113,7 +116,7 @@ export default function VisualiserPage() {
     setMode(m)
     setCodeState(next.code)
     setTitle(next.title)
-    show(m === 'learn' ? quick(next.code) : waiting(next.code))
+    show(m !== 'python' ? quick(next.code, m === 'java') : waiting(next.code))
   }, [mode, show])
 
   // Opened from Files, the command palette or a challenge
@@ -124,7 +127,7 @@ export default function VisualiserPage() {
     const lesson = findLesson(asked.lesson)
     if (lesson) {
       setCourse(courseOf(lesson.id)!.id)
-      open({ mode: 'learn', code: lesson.code, title: lesson.title })
+      open({ mode: lesson.lang ?? 'learn', code: lesson.code, title: lesson.title })
       return
     }
     const m = asked.mode ?? 'learn'
@@ -151,15 +154,15 @@ export default function VisualiserPage() {
   // While typing, get the steps ready after a short pause.
   useEffect(() => {
     if (code === shownRun.code) return
-    const t = window.setTimeout(() => show(mode === 'learn' ? quick(code) : waiting(code)), 700)
+    const t = window.setTimeout(() => show(mode !== 'python' ? quick(code, mode === 'java') : waiting(code)), 700)
     return () => window.clearTimeout(t)
   }, [code, mode, shownRun.code, show])
 
   const runNow = useCallback(async () => {
     setPane('watch')
     addMinutes(0.1)
-    if (mode === 'learn') {
-      const r = quick(code)
+    if (mode !== 'python') {
+      const r = quick(code, mode === 'java')
       if (r.engine === 'learn') {
         show(r)
         play()
@@ -171,8 +174,10 @@ export default function VisualiserPage() {
     const mine = job.current
     setBusy('Getting Python ready…')
     const { runPython } = await import('../python/pyodideRunner')
-    const r = await runPython(code, (msg) => { if (job.current === mine) setBusy(msg) })
+    const java = mode === 'java' ? runJava(code).translation : null
+    const raw = await runPython(java?.python ?? code, (msg) => { if (job.current === mine) setBusy(msg) })
     if (job.current !== mine) return
+    const r = java ? { ...raw, ...point(raw, java), errorLine: raw.errorLine ? java.map[raw.errorLine - 1] || null : null } : raw
     setBusy(null)
     setShownRun({ code, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python' })
     if (r.frames.length > 1) play()
@@ -181,7 +186,8 @@ export default function VisualiserPage() {
   function switchMode(m: ModeName) {
     if (m === mode) return
     const saved = loadCode(m) ?? LISTS[m][0].code
-    open({ mode: m, code: saved, title: itemsOf(m, course).find((e) => e.code === saved)?.title ?? 'My program' })
+    setCourse(null)
+    open({ mode: m, code: saved, title: LISTS[m].find((e) => e.code === saved)?.title ?? 'My program' })
   }
 
   async function share() {
@@ -195,10 +201,10 @@ export default function VisualiserPage() {
 
   function save(e: React.FormEvent) {
     e.preventDefault()
-    const name = (naming ?? '').trim().replace(/\.py$/, '')
+    const name = (naming ?? '').trim().replace(/\.(py|java)$/, '')
     if (!name) return
     setNaming(null)
-    saveFile(`${name}.py`, mode, code, STARTER_FILES)
+    saveFile(`${name}.${mode === 'java' ? 'java' : 'py'}`, mode, code, STARTER_FILES)
     setTitle(name)
     setToast('Saved to your Files')
   }
@@ -208,7 +214,7 @@ export default function VisualiserPage() {
   const line = fresh && playback.index > 0 ? frame?.line ?? 0 : 0
   const error = fresh ? shownRun.error : null
   const original = items.find((e) => e.title === title)
-  const lesson = mode === 'learn' && course ? COURSES.find((c) => c.id === course)?.lessons.find((l) => l.title === title) : undefined
+  const lesson = mode !== 'python' && course ? COURSES.find((c) => c.id === course)?.lessons.find((l) => l.title === title) : undefined
   const at = items.findIndex((e) => e.title === title)
   const upNext = lesson && at >= 0 ? items[at + 1] : undefined
   const atEnd = shownRun.frames.length > 1 && playback.index === shownRun.frames.length - 1
@@ -221,16 +227,18 @@ export default function VisualiserPage() {
           <i className={mode} />
           <button aria-pressed={mode === 'learn'} className={mode === 'learn' ? 'on' : ''} onClick={() => switchMode('learn')}><Ico d="M22 10v6M2 10l10-5 10 5-10 5zM6 12v5c3 3 9 3 12 0v-5" />Learn</button>
           <button aria-pressed={mode === 'python'} className={mode === 'python' ? 'on' : ''} onClick={() => switchMode('python')}><Ico d="M4 17l6-6-6-6M12 19h8" />Real Python</button>
+          <button aria-pressed={mode === 'java'} className={mode === 'java' ? 'on' : ''} onClick={() => switchMode('java')}><Ico d="M17 8h1a4 4 0 010 8h-1M3 8h14v9a4 4 0 01-4 4H7a4 4 0 01-4-4zM6 2v3M10 2v3M14 2v3" />Java</button>
         </div>
-        {mode === 'learn' && (
+        {mode !== 'python' && (
           <label className="cx-course">
             <select aria-label="Course" value={course ?? ''} onChange={(e) => {
               const c = COURSES.find((x) => x.id === e.target.value)
               setCourse(c?.id ?? null)
-              const first = c?.lessons[0] ?? LISTS.learn[0]
-              open({ code: first.code, title: first.title })
+              const first = c?.lessons[0]
+              const start = first ?? LISTS[mode][0]
+              open({ mode: first ? first.lang ?? 'learn' : mode, code: start.code, title: start.title })
             }}>
-              <option value="">Starter programs</option>
+              <option value="">{mode === 'java' ? 'Java programs' : 'Starter programs'}</option>
               {COURSES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </label>
@@ -252,8 +260,8 @@ export default function VisualiserPage() {
           {order.map((id) => {
             const e = items.find((x) => x.id === id)!
             return (
-              <Reorder.Item as="div" key={id} value={id} drag={mode === 'learn' && course ? false : 'x'} onDragStart={() => { dragged.current = true }} onDragEnd={() => window.setTimeout(() => { dragged.current = false }, 50)} whileDrag={{ scale: 1.08, zIndex: 3 }}>
-                <button className={e.title === title ? 'on' : ''} title={e.sub} onClick={() => !dragged.current && open({ code: e.code, title: e.title })}>{e.title}</button>
+              <Reorder.Item as="div" key={id} value={id} drag={mode !== 'python' && course ? false : 'x'} onDragStart={() => { dragged.current = true }} onDragEnd={() => window.setTimeout(() => { dragged.current = false }, 50)} whileDrag={{ scale: 1.08, zIndex: 3 }}>
+                <button className={e.title === title ? 'on' : ''} title={e.sub} onClick={() => !dragged.current && open({ mode: e.mode, code: e.code, title: e.title })}>{e.title}</button>
               </Reorder.Item>
             )
           })}
@@ -261,18 +269,18 @@ export default function VisualiserPage() {
       </div>
       <div className={`cx-body show-${pane}`}>
         <section className="cx-left">
-          <Editor ref={editor} code={code} onChange={setCodeState} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} />
+          <Editor ref={editor} java={mode === 'java'} code={code} onChange={setCodeState} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} />
           {error && <div className="cx-error" role="status"><b>{shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Oops'}</b><span>{error}</span></div>}
-          <Blocks onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
+          <Blocks java={mode === 'java'} onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run" onClick={runNow} disabled={!!busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{busy ? 'Working…' : 'Run'}</button>
-            {upNext && atEnd && <button className="cx-run ghost" onClick={() => open({ code: upNext.code, title: upNext.title })}>Next: {upNext.title}</button>}
+            {upNext && atEnd && <button className="cx-run ghost" onClick={() => open({ mode: upNext.mode, code: upNext.code, title: upNext.title })}>Next: {upNext.title}</button>}
             {original && original.code !== code && <button className="cx-text-btn" onClick={() => open({ code: original.code, title: original.title })}>Reset example</button>}
           </div>
         </section>
         <Divider />
         <section className="cx-right">
-          <VizPanel
+          <VizPanel java={mode === 'java'}
             frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
             empty={error ? <><b>Something needs fixing</b><span>{shownRun.errorLine ? `Look at line ${shownRun.errorLine}.` : ''} {error}</span></> : <><b className="cx-press">Press <em>Run</em></b></>}
           />

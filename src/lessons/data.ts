@@ -4,8 +4,12 @@
 //   Computer Science I, II, III: 19 TAC 127.789, 127.790, 127.791
 //   AP: College Board course topics. UIL: 2026-27 Computer Science topic list.
 
-export interface Lesson { id: string; title: string; idea: string; ref: string; code: string }
+import { CSA, UIL_JAVA } from '../java/lessons'
+
+export interface Lesson { lang?: 'java'; id: string; title: string; idea: string; ref: string; code: string }
 export interface Course { id: string; name: string; who: string; color: string; icon: 'steps' | 'loop' | 'fork' | 'list' | 'func' | 'turtle' | 'leaders' | 'star' | 'bolt'; lessons: Lesson[] }
+
+const java = (l: Lesson[]): Lesson[] => l.map((x) => ({ ...x, lang: 'java' }))
 
 export const COURSES: Course[] = [
   {
@@ -100,7 +104,7 @@ print("Got it in", tries, "tries")` },
     return area / 10
 
 bedroom = paint_needed(4, 3)
-gym = paint_needed(21, 9)
+gym = paint_needed(20, 8)
 print(bedroom, "liters")
 print(gym, "liters")` },
       { id: 'trend', title: 'Trend Finder', idea: 'Use data to find a pattern', ref: 'Grade 7 data (C)', code: `# Temperature each day in Austin
@@ -126,7 +130,7 @@ print("Left over", left)` },
 far = abs(-12)
 near = round(3.7)
 cube = pow(2, 3)
-side = math.sqrt(6.25)
+side = math.sqrt(81)
 print(far, near, cube, side)` },
       { id: 'largest3', title: 'Biggest of Three', idea: 'Compare to find the largest', ref: 'CS I (4)(K)', code: `a = 14
 b = 32
@@ -160,7 +164,7 @@ for name, value in [("quarter", 25), ("dime", 10), ("nickel", 5), ("penny", 1)]:
     coins[name] = cents // value
     cents = cents % value
 print(coins)` },
-      { id: 'average', title: 'Class Average', idea: 'Add up, then divide', ref: 'CS I (4)(K)', code: `scores = [88, 92, 75, 97, 84]
+      { id: 'average', title: 'Class Average', idea: 'Add up, then divide', ref: 'CS I (4)(K)', code: `scores = [88, 92, 75, 97, 83]
 total = 0
 for score in scores:
     total += score
@@ -192,8 +196,8 @@ print("Outside:", score)` },
     amount = bill * percent / 100
     return amount
 
-dinner = 42
-extra = tip(dinner, 15)
+dinner = 40
+extra = tip(dinner, 20)
 print("Pay", dinner + extra)` },
       { id: 'ascii', title: 'Letters Are Numbers', idea: 'Every letter has a code', ref: 'CS I (6)(K)', code: `word = "TEXAS"
 codes = []
@@ -212,6 +216,13 @@ print(state.title())
 print(len(state))
 print(state[0:4])
 print(state.replace("star", "wolf"))` },
+      { id: 'reverse', title: 'Mirror Word', idea: 'Loop through a string', ref: 'CS I (6)(P)', code: `word = "level"
+flipped = ""
+for letter in word:
+    flipped = letter + flipped
+print(flipped)
+if word == flipped:
+    print("Palindrome!")` },
       { id: 'array-find', title: 'Search a List', idea: 'Look at each item in turn', ref: 'CS I (6)(Q)', code: `lockers = [14, 7, 31, 9, 22]
 target = 9
 found = -1
@@ -321,11 +332,11 @@ while number > 0:
     text = digits[rest] + text
     number = number // 16
 print("#" + text)` },
-      { id: 'quadratic', title: 'Quadratic Roots', idea: 'Solve 4x² − 16x + 15 = 0', ref: 'CS II (5)(J)', code: `import math
+      { id: 'quadratic', title: 'Quadratic Roots', idea: 'Solve x² − 5x + 6 = 0', ref: 'CS II (5)(J)', code: `import math
 
-a = 4
-b = -16
-c = 15
+a = 1
+b = -5
+c = 6
 inside = b ** 2 - 4 * a * c
 root = math.sqrt(inside)
 x1 = (-b + root) / (2 * a)
@@ -348,6 +359,21 @@ for i in range(3):
 print(total)
 print(total == 0.3)
 print(round(total, 2) == 0.3)` },
+      { id: 'class', title: 'Build a Class', idea: 'Constructor and methods', ref: 'CS II (5)(T)', code: `class Account:
+    def __init__(self, owner):
+        self.owner = owner
+        self.balance = 0
+
+    def deposit(self, amount):
+        self.balance += amount
+
+    def get_balance(self):
+        return self.balance
+
+mine = Account("Sofia")
+mine.deposit(50)
+mine.deposit(25)
+print(mine.owner, mine.get_balance())` },
       { id: 'inherit', title: 'Family of Robots', idea: 'A class that builds on another', ref: 'CS II (5)(R)', code: `class Robot:
     def __init__(self, name):
         self.name = name
@@ -534,7 +560,7 @@ print("Everyone:", everyone)` },
     ],
   },
   {
-    id: 'csp', name: 'AP CS Principles', who: 'College Board', color: '#22D3EE', icon: 'star',
+    id: 'csp', name: 'AP CS Principles', who: 'College Board, in Python', color: '#22D3EE', icon: 'star',
     lessons: [
       { id: 'nested-if', title: 'Ticket Price', idea: 'A choice inside a choice', ref: 'AP CSP 3.7', code: `age = 15
 student = True
@@ -605,66 +631,17 @@ for lap in range(3):
         guess = weight * xs[i]
         error = ys[i] - guess
         weight += 0.07 * error * xs[i]
-print("Learned:", round(weight, 2))` },
+print("Learned:", round(weight, 1))` },
     ],
   },
   {
-    id: 'csa', name: 'AP CS A ideas', who: 'College Board, shown in Python', color: '#FB923C', icon: 'bolt',
-    lessons: [
-      { id: 'substring', title: 'Pieces of Text', idea: 'Objects have methods', ref: 'AP CSA Unit 1', code: `word = "computer"
-part = word[0:3]
-spot = word.find("put")
-size = len(word)
-print(part, spot, size)
-print(word.upper())` },
-      { id: 'reverse', title: 'Mirror Word', idea: 'Loop through a string', ref: 'AP CSA Unit 2', code: `word = "level"
-flipped = ""
-for letter in word:
-    flipped = letter + flipped
-print(flipped)
-if word == flipped:
-    print("Palindrome!")` },
-      { id: 'class', title: 'Build a Class', idea: 'Constructor and methods', ref: 'AP CSA Unit 3', code: `class Account:
-    def __init__(self, owner):
-        self.owner = owner
-        self.balance = 0
-
-    def deposit(self, amount):
-        self.balance += amount
-
-    def get_balance(self):
-        return self.balance
-
-mine = Account("Sofia")
-mine.deposit(50)
-mine.deposit(25)
-print(mine.owner, mine.get_balance())` },
-      { id: 'max-list', title: 'Find the Max', idea: 'A standard list algorithm', ref: 'AP CSA Unit 4', code: `points = [12, 31, 18, 44, 27]
-best = points[0]
-for p in points:
-    if p > best:
-        best = p
-print("Best:", best)` },
-      { id: 'remove-while', title: 'Remove Safely', idea: 'Go backwards when removing', ref: 'AP CSA Unit 4', code: `nums = [4, 7, 10, 3, 8]
-i = len(nums) - 1
-while i >= 0:
-    if nums[i] % 2 == 0:
-        nums.pop(i)
-    i -= 1
-print(nums)` },
-      { id: 'row-sum', title: 'Row Totals', idea: 'Walk through a 2D array', ref: 'AP CSA Unit 4', code: `sales = [[3, 5, 2], [4, 1, 6], [7, 2, 2]]
-totals = []
-for row in sales:
-    total = 0
-    for item in row:
-        total += item
-    totals.append(total)
-print(totals)` },
-    ],
+    id: 'csa', name: 'AP CS A', who: 'College Board, in Java', color: '#FB923C', icon: 'bolt',
+    lessons: java(CSA),
   },
   {
-    id: 'uil', name: 'UIL Contest', who: 'Texas competition', color: '#2DD4BF', icon: 'leaders',
+    id: 'uil', name: 'UIL Contest', who: 'Texas competition, Java and Python', color: '#2DD4BF', icon: 'leaders',
     lessons: [
+      ...java(UIL_JAVA),
       { id: 'sieve', title: 'Sieve of Primes', idea: 'Cross out the multiples', ref: 'UIL algorithms', code: `keep = [0, 0] + [1] * 14
 for n in range(2, 4):
     if keep[n] == 1:

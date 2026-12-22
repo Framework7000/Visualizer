@@ -23,10 +23,12 @@ type Env = Map<string, Value>
 interface Scope {
   fn: DefStmt | null
   env: Env
+  decimals: Set<string> // names holding a decimal, so 87.0 is not shown as 87
   node: number
 }
 
 export interface RunOptions {
+  java?: boolean // Java rules: whole division cuts off, negative positions fail
   record?: boolean // false = just run it, without building frames
   overrides?: Record<string, Value> // replace the first value given to these variables
   probes?: string[] // extra expressions to work out after the program ends
@@ -38,6 +40,9 @@ const MAX_DEPTH = 180
 const MAX_ITEMS = 100000
 
 // Tuples behave like lists here; this remembers which ones print with ( ).
+// JavaScript has one kind of number. Lists and dictionaries where every number
+// is a decimal are remembered here; single values use Interpreter.decimal.
+const decimalBoxes = new WeakSet<object>()
 const tuples = new WeakSet<object>()
 function tuple(items: Value[]): Value[] {
   tuples.add(items)
@@ -52,7 +57,9 @@ class Interpreter {
   private partial = false // the last output line has no line-break yet
   private globals: Env = new Map()
   private funcs = new Map<string, DefStmt>()
-  private scopes: Scope[] = [{ fn: null, env: this.globals, node: -1 }]
+  private scopes: Scope[] = [{ fn: null, env: this.globals, decimals: new Set(), node: -1 }]
+  private decimal = false // was the last number worked out a decimal, like 87.0?
+  private java = false
   private pending: Access[] = []
   private changed: string[] = []
   private accessMode: AccessKind = 'read'
@@ -62,6 +69,7 @@ class Interpreter {
   private line = 0
   private loop: { round: number; total: number } | undefined
   private retVal: Value = null
+  private retDecimal = false
   private record: boolean
   private overrides: Map<string, Value>
 
@@ -73,6 +81,7 @@ class Interpreter {
 
   constructor(opts: RunOptions) {
     this.record = opts.record !== false
+    this.java = opts.java === true
     this.overrides = new Map(Object.entries(opts.overrides ?? {}))
   }
 
@@ -129,6 +138,7 @@ class Interpreter {
       nodeId: this.scope.node,
       changed: this.changed,
       loop: this.loop,
+      decimals: [...this.scopes[0].decimals, ...this.scope.decimals],
       turtle: this.usedTurtle ? { ...this.turtle, lines: [...this.lines], fills: [...this.fills] } : undefined,
       ...extra,
     })
@@ -179,7 +189,9 @@ class Interpreter {
         const { target, op, value, line } = stmt
         if (target.kind === 'tuple') this.fail(`"${op}=" works on one variable at a time.`)
         const before = this.eval(target)
+        const wasDecimal = this.decimal
         const right = this.eval(value)
+        this.decimal = op === '/' || wasDecimal || this.decimal
         this.line = line
         let after: Value
         if (op === '+' && Array.isArray(before) && Array.isArray(right)) {
@@ -229,6 +241,7 @@ class Interpreter {
         return 'normal'
       case 'return':
         this.retVal = stmt.value ? this.eval(stmt.value) : null
+        this.retDecimal = this.decimal
         this.line = stmt.line
         this.snap(stmt.line, stmt.value ? `Give back ${show(this.retVal)}` : 'Leave the function', 'return')
         return 'return'
@@ -264,6 +277,7 @@ class Interpreter {
     const first = targets[0]
     if (!this.scope.fn && first.kind === 'name' && this.overrides.has(first.name)) {
       const value = this.overrides.get(first.name)!
+      this.decimal = typeof value === 'number' && !Number.isInteger(value)
       this.overrides.delete(first.name)
       targets.forEach((t) => this.store(t, value))
       this.snap(line, `Put ${show(value)} into ${this.targetLabel(first)}`, 'assign')
@@ -271,7 +285,8 @@ class Interpreter {
     }
     const { value, text } = this.traced(valueExpr)
     this.line = line
-    for (const t of targets) this.store(t, value)
+    const isDecimal = this.decimal
+    for (const t of targets) this.store(t, value, isDecimal)
     const label = targets.map((t) => this.targetLabel(t)).join(' and ')
     const result = show(value)
     const worked = valueExpr.kind === 'binary' && text !== result && text.length < 40
@@ -279,11 +294,20 @@ class Interpreter {
     else this.snap(line, worked ? `${label} = ${text} = ${result}` : `Put ${result} into ${label}`, 'assign')
   }
 
-  private store(target: Target, value: Value): void {
+  // Keeps the "all decimals" mark of a list or dictionary right.
+  private marks(box: object, value: Value, isDecimal: boolean, wasEmpty: boolean): void {
+    if (typeof value === 'number' && isDecimal) { if (wasEmpty) decimalBoxes.add(box) } else decimalBoxes.delete(box)
+  }
+
+  private store(target: Target, value: Value, isDecimal = this.decimal): void {
     if (target.kind === 'name') {
       const { fn, env } = this.scope
-      const box = fn && fn.globals.has(target.name) ? this.globals : env
+      const outer = fn && fn.globals.has(target.name)
+      const box = outer ? this.globals : env
       box.set(target.name, value)
+      const names = outer ? this.scopes[0].decimals : this.scope.decimals
+      if (isDecimal && typeof value === 'number') names.add(target.name)
+      else names.delete(target.name)
       this.changed.push(target.name)
       return
     }
@@ -292,7 +316,8 @@ class Interpreter {
       if (items.length !== target.items.length) {
         this.fail(`There are ${target.items.length} names on the left but ${items.length} values on the right.`)
       }
-      target.items.forEach((t, i) => this.store(t, items[i]))
+      const all = decimalBoxes.has(items)
+      target.items.forEach((t, i) => this.store(t, items[i], all || (typeof items[i] === 'number' && !Number.isInteger(items[i]))))
       return
     }
     const box = this.eval(target.target)
@@ -302,10 +327,12 @@ class Interpreter {
       if (tuples.has(box)) this.fail('A tuple ( ) cannot be changed. Use a list [ ] instead.')
       const idx = this.position(key, box.length, describe(target.target))
       box[idx] = value
+      this.marks(box, value, isDecimal, box.length === 1)
       this.pending = this.pending.filter((a) => !(a.name === name && a.index === idx))
       if (name) this.pending.push({ name, index: idx, kind: 'write' })
     } else if (isDict(box)) {
       this.dictSet(box, key, value)
+      this.marks(box, value, isDecimal, box.entries.length === 1)
     } else {
       this.fail(`I can't put a value inside ${describe(target.target)} because it is not a list or dictionary.`)
     }
@@ -345,11 +372,12 @@ class Interpreter {
     const items = [...this.items(source, 'A "for" loop needs a list, text or range to walk through.')]
     const listName = stmt.iter.kind === 'name' && Array.isArray(source) ? stmt.iter.name : null
     const outer = this.loop
+    const allDecimal = typeof source === 'object' && source !== null && decimalBoxes.has(source)
     for (let i = 0; i < items.length; i++) {
       this.tick()
       this.line = stmt.line
       this.loop = { round: i + 1, total: items.length }
-      if (stmt.vars.length === 1) this.store({ kind: 'name', name: stmt.vars[0] }, items[i])
+      if (stmt.vars.length === 1) this.store({ kind: 'name', name: stmt.vars[0] }, items[i], allDecimal || !Number.isInteger(items[i]))
       else this.store({ kind: 'tuple', items: stmt.vars.map((name) => ({ kind: 'name', name })) }, items[i])
       if (listName) this.pending.push({ name: listName, index: i, kind: 'read' })
       this.snap(stmt.line, `Round ${i + 1}: ${stmt.vars.join(', ')} is ${show(items[i])}`, 'loop')
@@ -390,6 +418,8 @@ class Interpreter {
   private eval(expr: Expr): Value {
     const v = this.evalInner(expr)
     if (typeof v === 'number' && !Number.isFinite(v)) this.fail('This number got too big.')
+    if (typeof v !== 'number') this.decimal = false
+    else if (!Number.isInteger(v)) this.decimal = true
     this.trace?.set(expr, v)
     return v
   }
@@ -397,6 +427,8 @@ class Interpreter {
   private evalInner(expr: Expr): Value {
     switch (expr.kind) {
       case 'num':
+        this.decimal = !!expr.decimal
+        return expr.value
       case 'str':
       case 'bool':
         return expr.value
@@ -405,22 +437,28 @@ class Interpreter {
       case 'name':
         return this.lookup(expr.name)
       case 'list':
-        return expr.elements.map((e) => this.eval(e))
+        return this.many(expr.elements)
       case 'tuple':
-        return tuple(expr.elements.map((e) => this.eval(e)))
+        return tuple(this.many(expr.elements))
       case 'dict': {
         const d = newDict()
-        for (const [k, v] of expr.pairs) this.dictSet(d, this.eval(k), this.eval(v))
+        for (const [k, v] of expr.pairs) {
+          const key = this.eval(k)
+          const value = this.eval(v)
+          this.dictSet(d, key, value)
+          this.marks(d, value, this.decimal, d.entries.length === 1)
+        }
         return d
       }
       case 'fstr':
-        return expr.parts.map((p) => (typeof p === 'string' ? p : this.format(this.eval(p.expr), p.spec))).join('')
+        return expr.parts.map((p) => (typeof p === 'string' ? p : this.format(this.eval(p.expr), p.spec, this.decimal))).join('')
       case 'index': {
         const box = this.eval(expr.target)
         const key = this.eval(expr.index)
         if (isDict(box)) {
           const v = dictGet(box, key)
           if (v === undefined) this.fail(`${describe(expr.target)} has no key ${show(key)}.`)
+          this.decimal = decimalBoxes.has(box)
           return v
         }
         if (typeof box !== 'string' && !Array.isArray(box)) this.fail('Only lists, text and dictionaries can use [ ].')
@@ -428,6 +466,7 @@ class Interpreter {
         if (expr.target.kind === 'name' && Array.isArray(box)) {
           this.pending.push({ name: expr.target.name, index: idx, kind: this.accessMode })
         }
+        this.decimal = typeof box === 'object' && decimalBoxes.has(box)
         return box[idx]
       }
       case 'slice': {
@@ -449,6 +488,7 @@ class Interpreter {
         const to = fix(num(expr.stop), step > 0 ? n : -1)
         const out: Value[] = []
         for (let i = from; step > 0 ? i < to : i > to; i += step) out.push(box[i])
+        if (typeof box === 'object' && decimalBoxes.has(box)) decimalBoxes.add(out)
         return typeof box === 'string' ? out.join('') : out
       }
       case 'unary': {
@@ -459,7 +499,12 @@ class Interpreter {
         const left = this.eval(expr.left)
         if (expr.op === 'and') return truthy(left) ? this.eval(expr.right) : left
         if (expr.op === 'or') return truthy(left) ? left : this.eval(expr.right)
-        return this.binary(expr.op, left, this.eval(expr.right))
+        const leftDecimal = this.decimal
+        const right = this.eval(expr.right)
+        const v = this.binary(expr.op, left, right)
+        this.decimal = expr.op === '/' || leftDecimal || this.decimal || (expr.op === '**' && typeof right === 'number' && right < 0)
+        if (Array.isArray(v) && [left, right].some((x) => Array.isArray(x) && decimalBoxes.has(x)) && [left, right].every((x) => !Array.isArray(x) || !x.length || decimalBoxes.has(x))) decimalBoxes.add(v)
+        return v
       }
       case 'compare': {
         let left = this.eval(expr.first)
@@ -473,7 +518,12 @@ class Interpreter {
       case 'ifexp':
         return truthy(this.eval(expr.cond)) ? this.eval(expr.then) : this.eval(expr.other)
       case 'comp': {
-        const items = [...this.items(this.eval(expr.iter))]
+        const source = this.eval(expr.iter)
+        const items = [...this.items(source)]
+        const names = this.scope.decimals
+        const hadDecimal = expr.vars.filter((v) => names.has(v))
+        expr.vars.forEach((v) => (typeof source === 'object' && source !== null && decimalBoxes.has(source) ? names.add(v) : names.delete(v)))
+        let allDecimal = true
         const env = this.scope.env
         const saved = expr.vars.map((v) => [v, env.get(v)] as const)
         const changed = this.changed
@@ -482,8 +532,14 @@ class Interpreter {
           this.tick()
           const values = expr.vars.length === 1 ? [item] : this.items(item)
           expr.vars.forEach((v, i) => env.set(v, values[i]))
-          if (!expr.cond || truthy(this.eval(expr.cond))) out.push(this.eval(expr.element))
+          if (!expr.cond || truthy(this.eval(expr.cond))) {
+            out.push(this.eval(expr.element))
+            allDecimal &&= this.decimal
+          }
         }
+        if (out.length && allDecimal) decimalBoxes.add(out)
+        expr.vars.forEach((v) => names.delete(v))
+        hadDecimal.forEach((v) => names.add(v))
         saved.forEach(([v, old]) => (old === undefined ? env.delete(v) : env.set(v, old)))
         this.changed = changed
         return out
@@ -495,10 +551,20 @@ class Interpreter {
     }
   }
 
+  private many(list: Expr[]): Value[] {
+    let all = list.length > 0
+    const out = list.map((e) => { const v = this.eval(e); all &&= this.decimal; return v })
+    if (all) decimalBoxes.add(out)
+    return out
+  }
+
   private lookup(name: string): Value {
     const { fn, env } = this.scope
     const own = env.get(name)
-    if (own !== undefined) return own
+    if (own !== undefined) {
+      this.decimal = this.scope.decimals.has(name)
+      return own
+    }
     if (fn && fn.locals.has(name) && !fn.globals.has(name)) {
       this.fail(
         this.globals.has(name)
@@ -507,13 +573,17 @@ class Interpreter {
       )
     }
     const outer = this.globals.get(name)
-    if (outer !== undefined) return outer
+    if (outer !== undefined) {
+      this.decimal = this.scopes[0].decimals.has(name)
+      return outer
+    }
     if (this.funcs.has(name) || BUILTINS.has(name)) this.unsupported(`Using ${name} without ( )`)
     this.fail(`I don't know a variable called "${name}" yet.`)
   }
 
   private binary(op: string, l: Value, r: Value): Value {
     if (op === '+') {
+      if (this.java && (l === null || r === null) && (typeof l === 'string' || typeof r === 'string')) return `${l ?? 'null'}${r ?? 'null'}`
       if (typeof l === 'string' && typeof r === 'string') return l + r
       if (Array.isArray(l) && Array.isArray(r)) return tuples.has(l) ? tuple([...l, ...r]) : [...l, ...r]
       if (typeof l === 'string' || typeof r === 'string') {
@@ -548,8 +618,9 @@ class Interpreter {
       case '/':
         return a / b
       case '//':
-        return Math.floor(a / b)
+        return this.java ? Math.trunc(a / b) : Math.floor(a / b)
       case '%':
+        if (this.java) return a % b
         return a - b * Math.floor(a / b)
       default:
         return a ** b
@@ -593,6 +664,18 @@ class Interpreter {
   // ---- Calls -------------------------------------------------------------------------
 
   private call(expr: Extract<Expr, { kind: 'call' }>): Value {
+    const flags: boolean[] = []
+    const v = this.callInner(expr, flags)
+    if (!this.funcs.has(expr.name) && BUILTINS.has(expr.name)) {
+      const n = expr.name
+      this.decimal = n === 'float' || n === 'sqrt' || n === 'random' || (n === 'abs' && flags[0]) || (n === 'round' && flags.length > 1 && flags[0])
+        || (n === 'pow' && flags.some(Boolean)) || (/^(sum|min|max|choice)$/.test(n) && flags.length > 0 && flags.every(Boolean))
+      if (Array.isArray(v) && /^(sorted|list|tuple|reversed)$/.test(n) && flags[0]) decimalBoxes.add(v)
+    }
+    return v
+  }
+
+  private callInner(expr: Extract<Expr, { kind: 'call' }>, flags: boolean[]): Value {
     const fn = this.funcs.get(expr.name)
     if (fn) return this.callUser(fn, expr)
     if (expr.name in TURTLE_ALIASES) return this.turtleCall(TURTLE_ALIASES[expr.name], expr.args.map((a) => this.eval(a)))
@@ -600,12 +683,16 @@ class Interpreter {
       if (PYTHON_ONLY.has(expr.name)) this.unsupported(`${expr.name}()`)
       this.fail(`I don't know a command called "${expr.name}".`)
     }
-    const args = expr.args.map((a) => this.eval(a))
+    const args = expr.args.map((a) => {
+      const v = this.eval(a)
+      flags.push(typeof v === 'object' && v !== null ? decimalBoxes.has(v) : this.decimal)
+      return v
+    })
     const kw = new Map(expr.kwargs.map((k) => [k.name, this.eval(k.value)]))
     if (expr.name === 'print') {
       const sep = String(kw.get('sep') ?? ' ')
       const end = String(kw.get('end') ?? '\n')
-      this.print(args.map(text).join(sep) + end)
+      this.print(args.map((v, i) => (this.java && v === null ? 'null' : text(v, flags[i]))).join(sep) + end)
       return null
     }
     for (const k of kw.keys()) if (!(k === 'reverse' && expr.name === 'sorted')) this.unsupported(`${expr.name}(${k}=…)`)
@@ -635,6 +722,7 @@ class Interpreter {
         const list = args[0]
         if (!Array.isArray(list)) this.fail('append() needs a list first.')
         list.push(args[1])
+        this.marks(list, args[1], flags[1], list.length === 1)
         this.touched(expr.args[0], list.length - 1, `Add ${show(args[1])} to the end of ${describe(expr.args[0])}`)
         return null
       }
@@ -652,7 +740,7 @@ class Interpreter {
       }
       case 'str':
         count(0, 1)
-        return args.length ? text(args[0]) : ''
+        return args.length ? text(args[0], flags[0]) : ''
       case 'bool':
         count(1)
         return truthy(args[0])
@@ -761,18 +849,25 @@ class Interpreter {
   }
 
   private callUser(fn: DefStmt, expr: Extract<Expr, { kind: 'call' }>): Value {
-    const args = expr.args.map((a) => this.eval(a))
+    const decimals = new Set<string>()
     const env: Env = new Map()
+    const args = expr.args.map((a, i) => {
+      const v = this.eval(a)
+      if (this.decimal && fn.params[i]) decimals.add(fn.params[i].name)
+      return v
+    })
     if (args.length > fn.params.length) this.fail(`${fn.name}() takes ${fn.params.length} thing(s), but got ${args.length}.`)
     args.forEach((a, i) => env.set(fn.params[i].name, a))
     for (const k of expr.kwargs) {
       if (!fn.params.some((p) => p.name === k.name)) this.fail(`${fn.name}() has no input called "${k.name}".`)
       env.set(k.name, this.eval(k.value))
+      if (this.decimal) decimals.add(k.name)
     }
     for (const p of fn.params) {
       if (env.has(p.name)) continue
       if (!p.fallback) this.fail(`${fn.name}() is missing a value for "${p.name}".`)
       env.set(p.name, this.eval(p.fallback))
+      if (this.decimal) decimals.add(p.name)
     }
     if (this.scopes.length > MAX_DEPTH) this.fail(`${fn.name}() keeps calling itself and never stops.`)
 
@@ -787,12 +882,13 @@ class Interpreter {
     this.accessMode = 'read'
     this.loop = undefined
     this.pending = []
-    this.scopes.push({ fn, env, node: node < 400 ? node : -1 })
+    this.scopes.push({ fn, env, decimals, node: node < 400 ? node : -1 })
     this.changed = [...env.keys()]
     this.snap(fn.line, `Jump into ${label}`, 'call')
     this.retVal = null
     const sig = this.execBlock(fn.body)
     const result = sig === 'return' ? this.retVal : null
+    this.decimal = this.retDecimal
     this.retVal = null
     this.scopes.pop()
     if (this.tree[node]) Object.assign(this.tree[node], { dead: this.frames.length, result: clip(show(result), 10) })
@@ -816,7 +912,18 @@ class Interpreter {
 
   private method(expr: Extract<Expr, { kind: 'method' }>): Value {
     const box = this.eval(expr.target)
-    const args = expr.args.map((a) => this.eval(a))
+    const all = typeof box === 'object' && box !== null && decimalBoxes.has(box)
+    const flags: boolean[] = []
+    const args = expr.args.map((a) => { const v = this.eval(a); flags.push(this.decimal); return v })
+    const v = this.methodInner(expr, box, args)
+    const added = expr.name === 'append' ? 0 : expr.name === 'insert' ? 1 : -1
+    if (added >= 0 && Array.isArray(box)) this.marks(box, args[added], flags[added], box.length === 1)
+    if (all && Array.isArray(v) && /^(copy|values)$/.test(expr.name)) decimalBoxes.add(v)
+    this.decimal = all && /^(pop|get)$/.test(expr.name)
+    return v
+  }
+
+  private methodInner(expr: Extract<Expr, { kind: 'method' }>, box: Value, args: Value[]): Value {
     const name = expr.name
     const where = describe(expr.target)
     const kw = new Map(expr.kwargs.map((k) => [k.name, this.eval(k.value)]))
@@ -1111,7 +1218,7 @@ class Interpreter {
 
   private position(v: Value, length: number, name: string): number {
     const i = this.whole(v)
-    const at = i < 0 ? i + length : i
+    const at = i < 0 && !this.java ? i + length : i
     if (at < 0 || at >= length) {
       this.fail(length ? `Position ${i} is outside ${name}. The last position is ${length - 1}.` : `${name} is empty.`)
     }
@@ -1135,8 +1242,8 @@ class Interpreter {
     d.entries.splice(i, 1)
   }
 
-  private format(v: Value, spec: string): string {
-    if (!spec) return text(v)
+  private format(v: Value, spec: string, isDecimal: boolean): string {
+    if (!spec) return text(v, isDecimal)
     const m = /^(?:(.)?([<>^]))?(0)?(\d+)?(,)?(?:\.(\d+))?([fds%])?$/.exec(spec)
     if (!m) this.unsupported(`The format ":${spec}"`)
     const [, fill, align, zero, width, comma, digits, type] = m
@@ -1145,10 +1252,10 @@ class Interpreter {
       if (typeof v === 'string') this.unsupported(`The format ":${spec}"`)
       const n = this.num(v) * (type === '%' ? 100 : 1)
       if (digits !== undefined && !type) this.unsupported(`The format ":${spec}"`)
-      s = type === 'f' || type === '%' ? n.toFixed(Number(digits ?? 6)) : text(n)
+      s = type === 'f' || type === '%' ? n.toFixed(Number(digits ?? 6)) : text(n, isDecimal)
       if (comma) s = s.replace(/^(-?\d+)/, (x) => x.replace(/\B(?=(\d{3})+(?!\d))/g, ','))
       if (type === '%') s += '%'
-    } else s = text(v)
+    } else s = text(v, isDecimal)
     const pad = Number(width ?? 0) - s.length
     if (pad <= 0) return s
     if (zero && !align) return s.startsWith('-') ? '-' + '0'.repeat(pad) + s.slice(1) : '0'.repeat(pad) + s
@@ -1279,31 +1386,40 @@ function formatNumber(n: number): string {
   return String(Math.round(n * 10000) / 10000)
 }
 
+// Java writes true and null where Python writes True and None.
+let shownAs = { yes: 'True', no: 'False', none: 'None' }
+export function valueWords(java: boolean): void {
+  shownAs = java ? { yes: 'true', no: 'false', none: 'null' } : { yes: 'True', no: 'False', none: 'None' }
+}
+
 // How values look in the visualiser.
 export function formatValue(v: Value): string {
-  if (v === null) return 'None'
+  if (v === null) return shownAs.none
   if (typeof v === 'number') return formatNumber(v)
   if (typeof v === 'string') return `"${v}"`
-  if (typeof v === 'boolean') return v ? 'True' : 'False'
+  if (typeof v === 'boolean') return v ? shownAs.yes : shownAs.no
   if (Array.isArray(v)) return tuples.has(v) ? `(${v.map(formatValue).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map(formatValue).join(', ')}]`
   return `{${v.entries.map(([k, x]) => `${k}: ${formatValue(x)}`).join(', ')}}`
 }
 
 // How Python itself writes values inside a printed list or dictionary.
-function pyRepr(v: Value): string {
+function pyRepr(v: Value, isDecimal = false): string {
+  if (v === null) return 'None'
+  if (typeof v === 'boolean') return v ? 'True' : 'False'
   if (typeof v === 'string') {
     const q = v.includes("'") && !v.includes('"') ? '"' : "'"
     return q + v.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').split(q).join('\\' + q) + q
   }
-  if (Array.isArray(v)) return tuples.has(v) ? `(${v.map(pyRepr).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map(pyRepr).join(', ')}]`
-  if (v !== null && typeof v === 'object') return `{${v.entries.map(([, x], i) => `${pyRepr(v.keys![i])}: ${pyRepr(x)}`).join(', ')}}`
+  if (Array.isArray(v)) return tuples.has(v) ? `(${v.map((x) => pyRepr(x, decimalBoxes.has(v))).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map((x) => pyRepr(x, decimalBoxes.has(v))).join(', ')}]`
+  if (v !== null && typeof v === 'object') return `{${v.entries.map(([, x], i) => `${pyRepr(v.keys![i])}: ${pyRepr(x, decimalBoxes.has(v))}`).join(', ')}}`
+  if (isDecimal && typeof v === 'number' && Number.isInteger(v)) return Math.abs(v) < 1e16 ? `${Object.is(v, -0) ? '-0' : formatNumber(v)}.0` : v.toExponential()
   // Printed decimals show every digit, as in Python; the pictures round them.
   if (typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)) return String(v).replace(/e([+-])(\d)$/, 'e$10$2')
   return formatValue(v)
 }
 
-function text(v: Value): string {
-  return typeof v === 'string' ? v : pyRepr(v)
+function text(v: Value, isDecimal = false): string {
+  return typeof v === 'string' ? v : pyRepr(v, isDecimal)
 }
 
 // ---- Public entry point --------------------------------------------------------------

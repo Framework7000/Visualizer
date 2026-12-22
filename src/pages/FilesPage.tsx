@@ -138,7 +138,7 @@ export default function FilesPage() {
 
   const openFile = (file: SavedFile) => {
     if (editingFileId || colorPickerFileId) return
-    navigate('/visualiser', { state: { code: file.code, mode: file.language, name: file.name.replace(/\.py$/, '') } })
+    navigate('/visualiser', { state: { code: file.code, mode: file.language, name: file.name.replace(/\.(py|java)$/, '') } })
   }
 
   // Instant Live Drag & Drop Handlers
@@ -228,7 +228,7 @@ export default function FilesPage() {
                   >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                     <span className="suggestion-name">{file.name}</span>
-                    <span className="suggestion-badge">{file.language === 'python' ? 'Python 3.11' : 'Learn Mode'}</span>
+                    <span className="suggestion-badge">{file.language === 'python' ? 'Python 3.11' : file.language === 'java' ? 'Java' : 'Learn Mode'}</span>
                   </div>
                 ))
               ) : (
@@ -281,7 +281,7 @@ export default function FilesPage() {
                 {/* Folder Top Tab Curve */}
                 <div className="folder-card-tab">
                   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                  <span className="folder-tab-label">{file.language === 'python' ? 'Python' : 'Learn'}</span>
+                  <span className="folder-tab-label">{file.language === 'python' ? 'Python' : file.language === 'java' ? 'Java' : 'Learn'}</span>
                 </div>
 
                 <div className="folder-card-header">

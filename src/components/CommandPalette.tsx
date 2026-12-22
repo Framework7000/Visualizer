@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { COURSES } from '../lessons/data'
 import { CHALLENGES } from '../challenges/data'
 import { EXAMPLES } from '../lang/examples'
 import { PY_EXAMPLES } from '../python/examples'
@@ -17,10 +18,11 @@ export default function CommandPalette({ isOpen, onClose, onToggleSound, onToggl
 
   const page = (title: string, to: string): Item => ({ title, group: 'Page', go: () => navigate(to) })
   const items: Item[] = [
-    page('Studio', '/visualiser'), page('Challenges', '/exercises'), page('Web Lab', '/workbench'), page('Whiteboard', '/whiteboard'),
+    page('Lessons', '/lessons'), page('Studio', '/visualiser'), page('Challenges', '/exercises'), page('Web Lab', '/workbench'), page('Whiteboard', '/whiteboard'),
     page('Files', '/files'), page('Leaderboard', '/leaderboard'), page('My progress', '/dashboard'),
     ...EXAMPLES.map((e) => ({ title: e.title, group: 'Example', go: () => navigate('/visualiser', { state: { mode: 'learn', example: e.id } }) })),
     ...PY_EXAMPLES.map((e) => ({ title: e.title, group: 'Real Python', go: () => navigate('/visualiser', { state: { mode: 'python', example: e.id } }) })),
+    ...COURSES.flatMap((c) => c.lessons.map((l) => ({ title: l.title, group: `Lesson · ${c.name}`, go: () => navigate('/visualiser', { state: { lesson: l.id } }) }))),
     ...CHALLENGES.map((c) => ({ title: c.title, group: `Challenge · ${c.track}`, go: () => navigate(`/exercises/${c.id}`) })),
     { title: 'Sound on or off', group: 'Setting', go: onToggleSound },
     { title: 'Light or dark colors', group: 'Setting', go: onToggleTheme },

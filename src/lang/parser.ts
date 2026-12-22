@@ -24,7 +24,7 @@ export interface KwArg {
 }
 
 export type Expr =
-  | { kind: 'num'; value: number }
+  | { kind: 'num'; value: number; decimal?: boolean }
   | { kind: 'str'; value: string }
   | { kind: 'fstr'; parts: (string | { expr: Expr; spec: string })[] }
   | { kind: 'bool'; value: boolean }
@@ -542,7 +542,7 @@ class ExprParser {
         this.pos++
         const isModule = expr.kind === 'name' && MODULES.has(expr.name)
         if (!this.take('lparen')) {
-          if (isModule && name.value === 'pi') expr = { kind: 'num', value: Math.PI }
+          if (isModule && name.value === 'pi') expr = { kind: 'num', value: Math.PI, decimal: true }
           else throw unsupported(`".${name.value}"`, this.line)
           continue
         }
@@ -584,7 +584,7 @@ class ExprParser {
     this.pos++
     switch (t.type) {
       case 'num':
-        return { kind: 'num', value: Number(t.value) }
+        return { kind: 'num', value: Number(t.value), decimal: t.value.includes('.') }
       case 'str':
       case 'fstr': {
         let expr = this.textExpr(t)

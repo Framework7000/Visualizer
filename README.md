@@ -53,7 +53,17 @@ npm run deploy    # publishes dist/ to the gh-pages branch
 
 - Texas grades 3-8: 19 TAC Chapter 126, Technology Applications (adopted 2022, in schools since 2024-25)
 - Texas Computer Science I, II, III: 19 TAC 127.789, 127.790 and 127.791
-- AP Computer Science Principles and AP Computer Science A: College Board course topics (AP CS A itself is taught in Java)
-- UIL Computer Science: 2026-27 topic list (the contest itself uses Java)
+- AP Computer Science Principles and AP Computer Science A: College Board course topics (AP CS A lessons are in Java)
+- UIL Computer Science: 2026-27 topic list (Java and Python lessons)
 
 `npm test` runs every lesson and compares its output with real Python.
+
+## Java
+
+`src/java/translate.ts` turns the Java used in AP CS A and UIL into Python line by line, so the same engine animates it. Programs with
+their own classes run in the full Python engine. `tests/java/expected.json` holds the output of the real Java compiler; run
+`npx vite-node tests/java/record.ts` (needs `javac`) after changing a Java lesson.
+
+Known limits: whole numbers do not wrap around after 2,147,483,647, decimals of 10 million and more print as 10000000.0 instead of
+1.0E7, and Scanner input, Random objects, sets, enums, records, exceptions and overloaded methods are not supported. Each gives a clear message
+(except the first two).

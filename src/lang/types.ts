@@ -63,6 +63,7 @@ export interface Frame {
   turtle?: TurtleState // 2D turtle graphics state snapshot
   changed?: string[] // variables given a new value in this step
   check?: { text: string; ok: boolean } // a rule with its real values filled in, e.g. "8 > 1"
+  decimals?: string[] // variables holding a decimal number, like 87.0
   loop?: { round: number; total: number } // which trip around a for-loop this is
 }
 

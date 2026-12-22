@@ -2,6 +2,7 @@
 // Everything is sized to fit one screen.
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion'
 import { ReactNode, useEffect, useMemo, useRef } from 'react'
+import { formatValue, valueWords } from '../lang/interpreter'
 import { Frame, isDict, StepKind, TreeNode, Value } from '../lang/types'
 import { trackIds } from './barIds'
 import FitBox from './FitBox'
@@ -15,6 +16,7 @@ const KIND: Record<StepKind, string> = {
 }
 
 interface Props {
+  java?: boolean
   frames: Frame[]
   tree: TreeNode[]
   images?: string[]
@@ -25,8 +27,9 @@ interface Props {
 
 const INDEX_NAMES = new Set(['i', 'j', 'k', 'idx', 'index', 'pos', 'lo', 'hi', 'low', 'high', 'mid', 'left', 'right', 'start', 'end', 'min_index', 'max_index', 'pivot', 'smallest'])
 
-export default function VizPanel({ frames, tree, images = [], playback, busy, empty }: Props) {
+export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty }: Props) {
   const { index, playing, stepMs } = playback
+  valueWords(java)
   const root = useRef<HTMLDivElement>(null)
   const frame = frames[index] as Frame | undefined
   const ids = useMemo(() => trackIds(frames), [frames])
@@ -83,7 +86,7 @@ function Narration({ frame, index }: { frame?: Frame; index: number }) {
       </div>
       {frame?.check && (
         <motion.span key={`c${index}`} className={`cx-check ${frame.check.ok ? 'yes' : 'no'}`} initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
-          <code>{frame.check.text}</code>{frame.check.ok ? 'True' : 'False'}
+          <code>{frame.check.text}</code>{formatValue(frame.check.ok)}
         </motion.span>
       )}
       {frame && frame.line > 0 && !frame.check && !loop?.total && <span className="cx-line-badge">Line {frame.line}</span>}
@@ -166,7 +169,7 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
       {tight && drawn.length > 0 ? <div className="cx-lists">{drawn}</div> : drawn}
 
       {images.length === 0 && dicts.some(([n]) => shape(n) === 'dict') && <div className="cx-dicts">{dicts.map(([name, v]) => shape(name) === 'dict' && isDict(v) && <Dict key={name} name={name} dict={v} hot={hot.includes(name)} />)}</div>}
-      {(images.length === 0 || !last) && plain.length > 0 && <Vars items={plain.slice(0, 12)} before={prev?.vars ?? {}} round={frame.loop} step={index} hot={hot} pointerColor={color} />}
+      {(images.length === 0 || !last) && plain.length > 0 && <Vars items={plain.slice(0, 12)} before={prev?.vars ?? {}} decimals={frame.decimals} round={frame.loop} step={index} hot={hot} pointerColor={color} />}
     </>
   )
 }
