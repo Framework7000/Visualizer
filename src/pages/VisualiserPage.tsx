@@ -1,11 +1,13 @@
 import { Reorder } from 'framer-motion'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import Blocks from '../components/Blocks'
 import Divider from '../components/Divider'
 import { EXAMPLES } from '../lang/examples'
 import { run } from '../lang/interpreter'
 import { Frame, TreeNode } from '../lang/types'
+import { COURSES, courseOf, findLesson } from '../lessons/data'
+import { markWatched } from '../lib/lessons'
 import { saveFile } from '../lib/files'
 import { buildShareUrl, loadCode, ModeName, readSharedState, saveCode } from '../lib/prefs'
 import { addMinutes } from '../lib/progress'
@@ -15,7 +17,7 @@ import { usePlayback } from '../viz/usePlayback'
 import VizPanel from '../viz/VizPanel'
 import { STARTER_FILES } from './FilesPage'
 
-export interface OpenRequest { code?: string; mode?: ModeName; example?: string; name?: string }
+export interface OpenRequest { code?: string; mode?: ModeName; example?: string; lesson?: string; name?: string }
 
 interface Shown {
   code: string
@@ -32,6 +34,13 @@ const LISTS = {
   python: PY_EXAMPLES.map((e) => ({ id: e.id, title: e.title, sub: e.tag, code: e.code })),
 }
 
+type Item = { id: string; title: string; sub: string; code: string }
+// The programs in the tab row: a course's lessons, or the starter programs.
+const itemsOf = (m: ModeName, course: string | null): Item[] => {
+  const c = m === 'learn' && COURSES.find((x) => x.id === course)
+  return c ? c.lessons.map((l) => ({ id: l.id, title: l.title, sub: `${l.idea} (${l.ref})`, code: l.code })) : LISTS[m]
+}
+
 const Ico = ({ d }: { d: string }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 
 function quick(code: string): Shown {
@@ -40,6 +49,7 @@ function quick(code: string): Shown {
   return { code, frames: r.frames, tree: r.tree, images: [], error: r.error, errorLine: r.errorLine, engine: 'learn' }
 }
 
+const COURSE_KEY = 'gradenext:studio-course'
 const ORDER_KEY = 'gradenext:tab-order'
 // The learner's own tab order; new programs go to the end.
 function loadOrders(): Record<ModeName, string[]> {
@@ -59,9 +69,18 @@ export default function VisualiserPage() {
   const location = useLocation()
   const asked = location.state as OpenRequest | null
   const [shared] = useState(readSharedState)
+  const [course, setCourseState] = useState<string | null>(() => {
+    if (asked?.lesson) return courseOf(asked.lesson)?.id ?? null
+    if (asked || shared) return null
+    try { return localStorage.getItem(COURSE_KEY) || null } catch { return null }
+  })
+  const setCourse = useCallback((id: string | null) => {
+    setCourseState(id)
+    try { localStorage.setItem(COURSE_KEY, id ?? '') } catch { /* private mode */ }
+  }, [])
   const [mode, setMode] = useState<ModeName>(asked?.mode ?? shared?.mode ?? 'learn')
-  const [code, setCodeState] = useState(() => asked?.code ?? shared?.code ?? loadCode(mode) ?? LISTS[mode][0].code)
-  const [title, setTitle] = useState(() => asked?.name ?? LISTS[mode].find((e) => e.code === code)?.title ?? 'My program')
+  const [code, setCodeState] = useState(() => findLesson(asked?.lesson)?.code ?? asked?.code ?? shared?.code ?? loadCode(mode) ?? LISTS[mode][0].code)
+  const [title, setTitle] = useState(() => findLesson(asked?.lesson)?.title ?? asked?.name ?? itemsOf(mode, course).find((e) => e.code === code)?.title ?? 'My program')
   const [shownRun, setShownRun] = useState<Shown>(() => (mode === 'learn' ? quick(code) : waiting(code)))
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState('')
@@ -74,7 +93,8 @@ export default function VisualiserPage() {
   const { play, reset } = playback
   const dragged = useRef(false)
   const [orders, setOrders] = useState(loadOrders)
-  const order = orders[mode]
+  const items = itemsOf(mode, course)
+  const order = mode === 'learn' && course ? items.map((e) => e.id) : orders[mode]
   const reorder = (next: string[]) => {
     const all = { ...orders, [mode]: next }
     setOrders(all)
@@ -101,8 +121,15 @@ export default function VisualiserPage() {
   useEffect(() => {
     if (location.key === firstKey.current && !asked?.example) return
     if (!asked) return
+    const lesson = findLesson(asked.lesson)
+    if (lesson) {
+      setCourse(courseOf(lesson.id)!.id)
+      open({ mode: 'learn', code: lesson.code, title: lesson.title })
+      return
+    }
     const m = asked.mode ?? 'learn'
     const ex = asked.example ? LISTS[m].find((e) => e.id === asked.example) : null
+    if (ex) setCourse(null)
     if (ex) open({ mode: m, code: ex.code, title: ex.title })
     else if (asked.code !== undefined) open({ mode: m, code: asked.code, title: asked.name ?? 'My program' })
   }, [location.key]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -154,7 +181,7 @@ export default function VisualiserPage() {
   function switchMode(m: ModeName) {
     if (m === mode) return
     const saved = loadCode(m) ?? LISTS[m][0].code
-    open({ mode: m, code: saved, title: LISTS[m].find((e) => e.code === saved)?.title ?? 'My program' })
+    open({ mode: m, code: saved, title: itemsOf(m, course).find((e) => e.code === saved)?.title ?? 'My program' })
   }
 
   async function share() {
@@ -180,7 +207,12 @@ export default function VisualiserPage() {
   const fresh = shownRun.code === code
   const line = fresh && playback.index > 0 ? frame?.line ?? 0 : 0
   const error = fresh ? shownRun.error : null
-  const original = useMemo(() => LISTS[mode].find((e) => e.title === title), [mode, title])
+  const original = items.find((e) => e.title === title)
+  const lesson = mode === 'learn' && course ? COURSES.find((c) => c.id === course)?.lessons.find((l) => l.title === title) : undefined
+  const at = items.findIndex((e) => e.title === title)
+  const upNext = lesson && at >= 0 ? items[at + 1] : undefined
+  const atEnd = shownRun.frames.length > 1 && playback.index === shownRun.frames.length - 1
+  useEffect(() => { if (lesson && atEnd && !shownRun.error) markWatched(lesson.id) }, [lesson, atEnd, shownRun.error])
 
   return (
     <div className="cx-studio">
@@ -190,6 +222,20 @@ export default function VisualiserPage() {
           <button aria-pressed={mode === 'learn'} className={mode === 'learn' ? 'on' : ''} onClick={() => switchMode('learn')}><Ico d="M22 10v6M2 10l10-5 10 5-10 5zM6 12v5c3 3 9 3 12 0v-5" />Learn</button>
           <button aria-pressed={mode === 'python'} className={mode === 'python' ? 'on' : ''} onClick={() => switchMode('python')}><Ico d="M4 17l6-6-6-6M12 19h8" />Real Python</button>
         </div>
+        {mode === 'learn' && (
+          <label className="cx-course">
+            <select aria-label="Course" value={course ?? ''} onChange={(e) => {
+              const c = COURSES.find((x) => x.id === e.target.value)
+              setCourse(c?.id ?? null)
+              const first = c?.lessons[0] ?? LISTS.learn[0]
+              open({ code: first.code, title: first.title })
+            }}>
+              <option value="">Starter programs</option>
+              {COURSES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+        )}
+        {lesson && <p className="cx-idea"><b>{lesson.idea}</b><span>{lesson.ref}</span></p>}
         <div className="cx-tools-right">
           <button className="cx-text-btn" onClick={() => setNaming(title)}>Save</button>
           <button className="cx-text-btn" onClick={share}>Share code</button>
@@ -202,11 +248,11 @@ export default function VisualiserPage() {
       <div className="cx-window">
       <div className="cx-tabs" ref={tabs} role="group" aria-label="Examples">
         {!original && <button className="on">{title}</button>}
-        <Reorder.Group axis="x" as="div" values={order} onReorder={reorder}>
+        <Reorder.Group key={course ?? mode} axis="x" as="div" values={order} onReorder={reorder}>
           {order.map((id) => {
-            const e = LISTS[mode].find((x) => x.id === id)!
+            const e = items.find((x) => x.id === id)!
             return (
-              <Reorder.Item as="div" key={id} value={id} onDragStart={() => { dragged.current = true }} onDragEnd={() => window.setTimeout(() => { dragged.current = false }, 50)} whileDrag={{ scale: 1.08, zIndex: 3 }}>
+              <Reorder.Item as="div" key={id} value={id} drag={mode === 'learn' && course ? false : 'x'} onDragStart={() => { dragged.current = true }} onDragEnd={() => window.setTimeout(() => { dragged.current = false }, 50)} whileDrag={{ scale: 1.08, zIndex: 3 }}>
                 <button className={e.title === title ? 'on' : ''} title={e.sub} onClick={() => !dragged.current && open({ code: e.code, title: e.title })}>{e.title}</button>
               </Reorder.Item>
             )
@@ -220,6 +266,7 @@ export default function VisualiserPage() {
           <Blocks onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run" onClick={runNow} disabled={!!busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{busy ? 'Working…' : 'Run'}</button>
+            {upNext && atEnd && <button className="cx-run ghost" onClick={() => open({ code: upNext.code, title: upNext.title })}>Next: {upNext.title}</button>}
             {original && original.code !== code && <button className="cx-text-btn" onClick={() => open({ code: original.code, title: original.title })}>Reset example</button>}
           </div>
         </section>

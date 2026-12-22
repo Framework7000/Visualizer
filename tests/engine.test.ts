@@ -35,6 +35,8 @@ const PROGRAMS: Record<string, string> = {
   'loops': `n = 0\nwhile True:\n    n += 1\n    if n == 3:\n        continue\n    if n > 5:\n        break\n    print(n)\nfor i in range(10, 0, -3): print(i)`,
   'multi-line brackets': `nums = [\n    1,\n    2,  # two\n]\nprint(\n    sum(nums),\n    max(nums)\n)`,
   'list shortcuts': `print([x * x for x in range(6) if x % 2 == 0], sum(x for x in range(5)), any([0, 1]), all([]))`,
+  'bit operators': `print(12 & 10, 12 | 10, 12 ^ 10, 1 << 5, 200 >> 3, 6 & 3 == 3, 1 | 2 ^ 3 & 4 << 1, True & False, -5 & 255)`,
+  'long decimals': `print(0.1 + 0.2, 1 / 3, [2 / 3], 1.1 * 1.1)\nprint(str(0.1 * 3))`,
   'rounding': `print(round(2.5), round(3.5), round(3.14159, 2), int(7.9), int("42"), abs(-3), 0.1 * 3 > 0.3)`,
 }
 

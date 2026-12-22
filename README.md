@@ -46,3 +46,14 @@ npm test          # compares the instant engine with python3 on your computer
 npm run build
 npm run deploy    # publishes dist/ to the gh-pages branch
 ```
+
+## Lessons and where they come from
+
+`src/lessons/data.ts` holds the lessons, grouped by course. Each `ref` names the rule it practises:
+
+- Texas grades 3-8: 19 TAC Chapter 126, Technology Applications (adopted 2022, in schools since 2024-25)
+- Texas Computer Science I, II, III: 19 TAC 127.789, 127.790 and 127.791
+- AP Computer Science Principles and AP Computer Science A: College Board course topics (AP CS A itself is taught in Java)
+- UIL Computer Science: 2026-27 topic list (the contest itself uses Java)
+
+`npm test` runs every lesson and compares its output with real Python.

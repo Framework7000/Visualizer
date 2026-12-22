@@ -5,7 +5,9 @@ import { ReactNode, useEffect, useMemo, useRef } from 'react'
 import { Frame, isDict, StepKind, TreeNode, Value } from '../lang/types'
 import { trackIds } from './barIds'
 import FitBox from './FitBox'
-import { Bars, Chips, Dict, Grid, Pointer, shown, Tree, TurtleView, Vars } from './pieces'
+import { Links, Pegs } from './Links'
+import { Bars, Chips, Dict, Fork, Grid, Pointer, Shelves, shown, Tree, TurtleView, Vars } from './pieces'
+import { Look, looks } from './shapes'
 import { Playback } from './usePlayback'
 
 const KIND: Record<StepKind, string> = {
@@ -28,6 +30,7 @@ export default function VizPanel({ frames, tree, images = [], playback, busy, em
   const root = useRef<HTMLDivElement>(null)
   const frame = frames[index] as Frame | undefined
   const ids = useMemo(() => trackIds(frames), [frames])
+  const look = useMemo(() => looks(frames), [frames])
   const hasTurtle = useMemo(() => frames.some((f) => f.turtle), [frames])
   // Few, simple values: draw them big. Decided once per run so nothing jumps.
   const roomy = useMemo(() => {
@@ -54,7 +57,7 @@ export default function VizPanel({ frames, tree, images = [], playback, busy, em
             <div className="cx-busy">{empty}</div>
           ) : (
             <FitBox watch={index} resetKey={frames} roomy={roomy}>
-              <Stage frame={frame} prev={frames[index - 1]} before={ids[index - 1] ?? {}} frames={frames} index={index} ids={ids[index] ?? {}} tree={tree} hasTurtle={hasTurtle} images={images} last={index === frames.length - 1} />
+              <Stage frame={frame} prev={frames[index - 1]} before={ids[index - 1] ?? {}} frames={frames} index={index} look={look} roomy={roomy} ids={ids[index] ?? {}} tree={tree} hasTurtle={hasTurtle} images={images} last={index === frames.length - 1} />
             </FitBox>
           )}
         </div>
@@ -94,7 +97,8 @@ function Narration({ frame, index }: { frame?: Frame; index: number }) {
   )
 }
 
-function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, images, last }: {
+function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, images, last, look, roomy }: {
+  look: Record<string, Look>; roomy: boolean
   frame: Frame; prev?: Frame; frames: Frame[]; index: number; ids: Record<string, number[]>; before: Record<string, number[]>
   tree: TreeNode[]; hasTurtle: boolean; images: string[]; last: boolean
 }) {
@@ -103,12 +107,19 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
   const lists = entries.filter((e): e is [string, Value[]] => Array.isArray(e[1]))
   const dicts = entries.filter(([, v]) => isDict(v))
   const plain = entries.filter(([, v]) => !Array.isArray(v) && !isDict(v))
-  const isGrid = (v: Value[]) => v.length > 0 && v.every((r) => Array.isArray(r) && r.length > 0 && r.length <= 14 && r.length === (v[0] as Value[]).length)
-  const isBars = (v: Value[]) => v.length > 1 && v.every((x) => typeof x === 'number')
+  const shape = (n: string) => look[n]?.shape ?? 'chips'
+  const graphs = dicts.filter(([n]) => shape(n) === 'graph')
+  const cell = (rows: string[], cols: string[], v: Value[]): [number, number] | null => {
+    const [r, c] = [rows, cols].map((names) => names.map((n) => frame.vars[n]).find((x) => typeof x === 'number') as number | undefined)
+    return r !== undefined && c !== undefined && Array.isArray(v[r]) && c < (v[r] as Value[]).length ? [r, c] : null
+  }
+  // A small program with a choice in it also shows which way the choice went.
+  const forks = useMemo(() => roomy && Object.keys(look).length === 0 && frames.some((f) => f.check), [roomy, look, frames])
+  const asked = forks ? frames.slice(0, index + 1).reverse().find((f) => f.check) : undefined
 
   // Whole numbers named like positions (i, j, mid…) point at list cells.
   const names = plain.filter(([n, v]) => Number.isInteger(v) && typeof v === 'number' && INDEX_NAMES.has(n)).map(([n]) => n)
-  const flat = lists.filter(([, v]) => !isGrid(v))
+  const flat = lists.filter(([n]) => ['bars', 'chips', 'lights'].includes(shape(n)))
   const pointersFor = (name: string, v: Value[]): Pointer[] => {
     if (v.length < 2) return []
     const touched = new Set(frame.accesses.map((a) => a.name))
@@ -116,9 +127,17 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
     return names.map((n, color) => ({ name: n, index: frame.vars[n] as number, color })).filter((p) => p.index >= 0 && p.index < v.length)
   }
   const color = (n: string) => (names.includes(n) && flat.length ? names.indexOf(n) : null)
-  const showTree = isTree(tree)
-  const nothing = entries.length === 0 && !hasTurtle && !showTree && images.length === 0
+  const grids = lists.filter(([n, v]) => shape(n) === 'grid' && v.length > 0)
+  const showTree = isTree(tree) && !Object.values(look).some((l) => l.shape === 'graph' || l.shape === 'pegs')
+  // Bars need room: with a tree, a map, a grid or several lists they become plain numbers.
+  const tight = showTree || graphs.length > 0 || grids.length > 0 || Object.values(look).filter((l) => l.shape === 'bars').length > 2 || Object.values(look).some((l) => l.shape === 'shelves')
+  const nothing = entries.length === 0 && !forks && !hasTurtle && !showTree && images.length === 0
 
+  const drawn = images.length > 0 ? [] : lists.filter(([n]) => shape(n) !== 'grid').map(([name, v]) => {
+        const p = { name, ids: ids[name] ?? [], before: before[name], check: frame.check, finale: last, accesses: frame.accesses, pointers: pointersFor(name, v), hot: hot.includes(name) }
+        if (shape(name) === 'shelves') return <Shelves key={name} name={name} rows={v} hot={p.hot} />
+        return shape(name) === 'bars' && !tight ? <Bars key={name} look={look[name]} values={v as number[]} {...p} /> : <Chips key={name} values={v} lights={shape(name) === 'lights'} {...p} />
+      })
   if (nothing) {
     return <div className="cx-nothing"><Boxes /><span>{frame.kind === 'done' ? 'No variables in this program' : 'Variables will appear here'}</span></div>
   }
@@ -134,16 +153,20 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
           ))}
         </div>
       )}
-      {!showTree && !!frame.stack?.length && <div className="cx-stack"><small>call stack</small>{frame.stack.map((s, i, all) => <motion.span key={`${i}${s}`} className={i === all.length - 1 ? 'now' : ''} initial={{ opacity: 0, y: -26, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }}>{s}()</motion.span>)}</div>}
+      {!showTree && !graphs.length && !!frame.stack?.length && <div className="cx-stack"><small>call stack</small>{frame.stack.map((s, i, all) => <motion.span key={`${i}${s}`} className={i === all.length - 1 ? 'now' : ''} initial={{ opacity: 0, y: -26, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }}>{s}()</motion.span>)}</div>}
       {hasTurtle && <TurtleView frames={frames} index={index} />}
       {showTree && <Tree nodes={tree} index={index} active={frame.nodeId ?? -1} />}
-      {images.length === 0 && lists.map(([name, v]) => {
-        const p = { name, ids: ids[name] ?? [], before: before[name], check: frame.check, finale: last, accesses: frame.accesses, pointers: pointersFor(name, v), hot: hot.includes(name) }
-        if (isGrid(v)) return <Grid key={name} name={name} rows={v as Value[][]} hot={p.hot} />
-        return isBars(v) ? <Bars key={name} values={v as number[]} {...p} /> : <Chips key={name} values={v} {...p} />
+      {graphs.map(([name, v]) => {
+        const end = [...frames].reverse().find((f) => f.vars[name] !== undefined && isDict(f.vars[name]))!.vars[name]
+        return isDict(v) && isDict(end) && <Links key={name} name={name} dict={v} last={end} vars={frame.vars} step={index} />
       })}
-      {images.length === 0 && dicts.length > 0 && <div className="cx-dicts">{dicts.map(([name, v]) => isDict(v) && <Dict key={name} name={name} dict={v} hot={hot.includes(name)} />)}</div>}
-      {(images.length === 0 || !last) && plain.length > 0 && <Vars items={plain.slice(0, 12)} before={prev?.vars ?? {}} step={index} hot={hot} pointerColor={color} />}
+      {dicts.map(([name, v]) => shape(name) === 'pegs' && isDict(v) && <Pegs key={name} name={name} dict={v} />)}
+      {images.length === 0 && grids.length > 0 && <div className="cx-grids">{grids.map(([name, v]) => <Grid key={name} name={name} rows={v as Value[][]} before={prev && name in prev.vars && Array.isArray(prev.vars[name]) ? prev.vars[name] as Value[][] : undefined} hot={hot.includes(name)} spot={cell(['r', 'row', 'i', 'y'], ['c', 'col', 'j', 'x'], v)} />)}</div>}
+      {forks && <Fork check={asked?.check} step={asked ? frames.indexOf(asked) : -1} />}
+      {tight && drawn.length > 0 ? <div className="cx-lists">{drawn}</div> : drawn}
+
+      {images.length === 0 && dicts.some(([n]) => shape(n) === 'dict') && <div className="cx-dicts">{dicts.map(([name, v]) => shape(name) === 'dict' && isDict(v) && <Dict key={name} name={name} dict={v} hot={hot.includes(name)} />)}</div>}
+      {(images.length === 0 || !last) && plain.length > 0 && <Vars items={plain.slice(0, 12)} before={prev?.vars ?? {}} round={frame.loop} step={index} hot={hot} pointerColor={color} />}
     </>
   )
 }

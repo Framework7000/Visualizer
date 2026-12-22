@@ -3,8 +3,9 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { useMemo } from 'react'
 import { formatValue } from '../lang/interpreter'
-import { Access, DictValue, Frame, TreeNode, TurtleState, Value } from '../lang/types'
+import { Access, DictValue, Frame, isDict, TreeNode, TurtleState, Value } from '../lang/types'
 import { layoutTree } from '../python/tree'
+import { Look } from './shapes'
 
 export interface Pointer { name: string; index: number; color: number }
 
@@ -33,14 +34,17 @@ function Pointers({ pointers, count }: { pointers: Pointer[]; count: number }) {
   )
 }
 
-export function Bars({ name, values, ids, before, accesses, pointers, hot, check, finale }: {
-  name: string; values: number[]; ids: number[]; before?: number[]; accesses: Access[]; pointers: Pointer[]; hot: boolean
+export function Bars({ name, values, ids, before, accesses, pointers, hot, check, finale, look }: {
+  look?: Look; name: string; values: number[]; ids: number[]; before?: number[]; accesses: Access[]; pointers: Pointer[]; hot: boolean
   check?: { text: string; ok: boolean }; finale?: boolean
 }) {
-  const n = values.length
-  const top = Math.max(1, ...values.map(Math.abs))
-  const min = Math.min(...values)
-  const span = Math.max(...values) - min || 1
+  const n = Math.max(values.length, look?.most ?? 0)
+  const high = look?.top ?? Math.max(1, ...values)
+  const low = look?.low ?? 0
+  const range = high - low
+  const zero = (-low / range) * 100
+  const min = look ? low : Math.min(...values)
+  const span = high - min || 1
   const stacked = Math.max(0, ...pointers.map((p) => pointers.filter((q) => q.index === p.index).length))
   const compared = [...new Set(accesses.filter((a) => a.name === name && a.kind === 'compare').map((a) => a.index))].sort((a, b) => a - b)
   const bridge = check && compared.length === 2 ? compared : null
@@ -67,33 +71,34 @@ export function Bars({ name, values, ids, before, accesses, pointers, hot, check
                 <div key={id} className={`cx-bar ${kind} ${moved} ${pointed.has(i) ? 'pointed' : ''}`} style={{ left: `${(i * 100) / n}%`, width: `${100 / n}%`, '--h': hue, '--i': i } as React.CSSProperties}>
                   {kind === 'write' && !bridge && <em className="cx-tag">{moved ? 'SWAP' : 'SET'}</em>}
                   <span className="cx-bar-value">{shown(v, 7)}</span>
-                  <div className="cx-tube"><div className="cx-bar-fill" style={{ height: `${6 + (Math.abs(v) / top) * 94}%` }} /></div>
+                  <div className={`cx-tube ${v < 0 ? 'minus' : ''}`}><div className="cx-bar-fill" style={{ height: `${low < 0 ? Math.max(2, (Math.abs(v) / range) * 100) : 5 + (v / high) * 95}%` }} />{low < 0 && <i style={{ height: `${v < 0 ? zero - (-v / range) * 100 : zero}%` }} />}</div>
                 </div>
               )
             })}
         </div>
-        <div className="cx-indexes">{values.map((_, i) => <span key={i}>{n > 30 && i % 5 ? '' : i}</span>)}</div>
+        <div className="cx-indexes">{Array.from({ length: n }, (_, i) => <span key={i}>{i >= values.length ? '' : n > 30 && i % 5 ? '' : i}</span>)}</div>
         <div style={{ height: Math.max(1, stacked) * 21 + 4 }} className="cx-pointer-space"><Pointers pointers={pointers} count={n} /></div>
       </div>
     </section>
   )
 }
 
-export function Chips({ name, values, ids, accesses, pointers, hot }: {
+export function Chips({ name, values, ids, accesses, pointers, hot, lights }: {
+  lights?: boolean
   name: string; values: Value[]; ids: number[]; accesses: Access[]; pointers: Pointer[]; hot: boolean
 }) {
   return (
-    <section className={`cx-card cx-chips ${hot ? 'hot' : ''}`} data-var={name}>
+    <section className={`cx-card cx-chips ${lights ? 'lights' : name === 'stack' || name === 'queue' ? name : ''} ${hot ? 'hot' : ''}`} data-var={name}>
       <header><b>{name}</b><small>{values.length === 0 ? 'empty' : `${values.length} item${values.length === 1 ? '' : 's'}`}</small></header>
       <div className="cx-chip-row">
         <AnimatePresence initial={false} mode="popLayout">
           {values.map((v, i) => (
             <motion.div
-              key={ids[i] ?? i} layout="position" className={`cx-chip ${touch(accesses, name, i)}`}
+              key={ids[i] ?? i} layout="position" className={`cx-chip ${touch(accesses, name, i)} ${lights ? (v ? 'up' : 'down') : ''}`}
               initial={{ opacity: 0, y: -14, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.7 }}
             >
-              <span>{shown(v, 18)}</span>
-              <small>{pointers.filter((p) => p.index === i).map((p) => <em key={p.name} className={`c${p.color % 4}`}>{p.name}</em>)}{i}</small>
+              <span>{lights ? i : isDict(v) ? clip(v.entries.map(([, x]) => (typeof x === 'string' ? x : formatValue(x))).join(' · '), 20) : shown(v, 18)}</span>
+              <small>{pointers.filter((p) => p.index === i).map((p) => <em key={p.name} className={`c${p.color % 4}`}>{p.name}</em>)}{lights ? '' : i}</small>
             </motion.div>
           ))}
         </AnimatePresence>
@@ -102,18 +107,51 @@ export function Chips({ name, values, ids, accesses, pointers, hot }: {
   )
 }
 
-export function Grid({ name, rows, hot }: { name: string; rows: Value[][]; hot: boolean }) {
+export function Grid({ name, rows, before, hot, spot }: { name: string; rows: Value[][]; before?: Value[][]; hot: boolean; spot: [number, number] | null }) {
   return (
     <section className={`cx-card cx-grid ${hot ? 'hot' : ''}`} data-var={name}>
-      <header><b>{name}</b><small>{rows.length} rows</small></header>
-      <div className="cx-grid-cells" style={{ gridTemplateColumns: `repeat(${rows[0].length}, minmax(26px, 52px))` }}>
-        {rows.flatMap((row, r) => row.map((v, c) => (
-          <motion.span key={`${r}-${c}-${formatValue(v)}`} initial={{ scale: 0.6 }} animate={{ scale: 1 }} className={v === 0 || v === '' || v === ' ' || v === '.' ? 'zero' : ''}>
-            {shown(v, 6)}
-          </motion.span>
-        )))}
+      <header><b>{name}</b></header>
+      <div className="cx-grid-cells" style={{ gridTemplateColumns: `repeat(${rows[0].length}, auto)` }}>
+        {rows.flatMap((row, r) => row.map((v, c) => {
+          const fresh = !!before && (!before[r] || formatValue(before[r][c]) !== formatValue(v))
+          return (
+            <span key={`${r}-${c}`} className={`${v === 0 || v === '' || v === ' ' || v === '.' ? 'zero' : ''} ${fresh ? 'fresh' : ''} ${spot && spot[0] === r && spot[1] === c ? 'spot' : ''}`}>
+              <motion.b key={formatValue(v)} initial={{ scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>{shown(v, 6)}</motion.b>
+            </span>
+          )
+        }))}
       </div>
     </section>
+  )
+}
+
+// A list of lists with different lengths, like the shelves of a hash table.
+export function Shelves({ name, rows, hot }: { name: string; rows: Value[]; hot: boolean }) {
+  return (
+    <section className={`cx-card cx-shelves ${rows.length > 6 ? 'many' : ''} ${hot ? 'hot' : ''}`} data-var={name}>
+      <header><b>{name}</b></header>
+      {rows.map((row, i) => (
+        <div key={i}><small>{i}</small>
+          <AnimatePresence initial={false} mode="popLayout">
+            {(Array.isArray(row) ? row : [row]).map((v, j) => <motion.b key={`${formatValue(v)}-${j}`} layout="position" initial={{ x: 40, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ opacity: 0 }}>{shown(v, 14)}</motion.b>)}
+          </AnimatePresence>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+// Which way did the last question go?
+export function Fork({ check, step }: { check?: { text: string; ok: boolean }; step: number }) {
+  return (
+    <div className={`cx-fork ${check ? (check.ok ? 'yes' : 'no') : ''}`}>
+      <code key={step}>{check?.text ?? '?'}</code>
+      <svg viewBox="0 0 300 62" aria-hidden="true">
+        <path pathLength={1} className="t" d="M150 4C150 34 62 22 62 58" /><path pathLength={1} className="f" d="M150 4C150 34 238 22 238 58" />
+        {check && <circle key={step} r="7" style={{ offsetPath: `path("${check.ok ? 'M150 4C150 34 62 22 62 58' : 'M150 4C150 34 238 22 238 58'}")` }} />}
+      </svg>
+      <div><b className="t">True</b><b className="f">False</b></div>
+    </div>
   )
 }
 
@@ -139,15 +177,22 @@ const OBJECT = /^([A-Za-z_]\w*): /
 const typeOf = (v: Value) =>
   v === null ? 'none' : typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? (Number.isInteger(v) ? 'int' : 'float') : OBJECT.test(String(v)) && String(v).length > 20 ? 'object' : 'str'
 
-export function Vars({ items, before, step, hot, pointerColor }: {
+export function Vars({ items, before, step, hot, pointerColor, round }: {
+  round?: { round: number; total: number }
   items: [string, Value][]; before: Record<string, Value>; step: number; hot: string[]; pointerColor: (n: string) => number | null
 }) {
+  const letter = (name: string, v: Value) => {
+    if (!round || typeof v !== 'string' || v.length < 2 || (round.total !== 0 && round.total !== v.length)) return -1
+    const at = round.round - 1
+    return items.some(([n, x]) => n !== name && typeof x === 'string' && x.length === 1 && x === v[at]) ? at : -1
+  }
   return (
     <div className="cx-vars">
       <AnimatePresence initial={false} mode="popLayout">
         {items.map(([name, v]) => {
           const type = typeOf(v)
           const pc = pointerColor(name)
+          const lit = letter(name, v)
           const old = before[name]
           const isHot = hot.includes(name)
           const gain = isHot && typeof v === 'number' && typeof old === 'number' && v !== old ? Math.round((v - old) * 100) / 100 : 0
@@ -161,7 +206,7 @@ export function Vars({ items, before, step, hot, pointerColor }: {
               <div className="cx-var-value">
                 <AnimatePresence initial={false} mode="popLayout">
                   <motion.b key={formatValue(v)} initial={{ y: 22, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -22, opacity: 0 }}>
-                    {type === 'object' ? shown(v, 230) : shown(v, 28)}
+                    {type === 'object' ? shown(v, 230) : lit >= 0 ? [...String(v)].map((c, i) => <span key={i} className={i === lit ? 'lit' : i < lit ? 'past' : ''}>{c}</span>) : shown(v, 28)}
                   </motion.b>
                 </AnimatePresence>
               </div>
@@ -178,7 +223,10 @@ export function Tree({ nodes, index, active }: { nodes: TreeNode[]; index: numbe
   // Lay out the finished tree once, so branches never jump while it grows.
   const full = useMemo(() => layoutTree(nodes.slice(0, 160), Infinity, -1), [nodes])
   const info = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
-  const wide = Math.min(124, Math.max(46, ...full.nodes.map((n) => n.label.length * 8.400 + 6)))
+  const fn = /^(\w+)\(/.exec(full.nodes[0]?.label ?? '')?.[1] ?? ''
+  const bare = full.nodes.some((n) => n.label.length > 11) && full.nodes.every((n) => n.label.startsWith(`${fn}(`))
+  const label = (s: string) => clip(bare ? s.slice(fn.length + 1, -1).replace(/["']/g, '') || '( )' : s, 16)
+  const wide = Math.min(136, Math.max(46, ...full.nodes.map((n) => label(n.label).length * 8.4 + 6)))
   const X = (x: number) => x * (wide + 10) + wide / 2 + 6
   const Y = (d: number) => d * 70 + 18
   const at = new Map(full.nodes.map((n) => [n.id, n]))
@@ -186,7 +234,7 @@ export function Tree({ nodes, index, active }: { nodes: TreeNode[]; index: numbe
   const height = (full.rows - 1) * 70 + 48
   return (
     <section className="cx-card cx-tree">
-      <header><b>recursion tree</b><small>{full.nodes.filter((n) => info.get(n.id)!.born <= index).length} calls</small></header>
+      <header><b>{fn}()</b><small>{full.nodes.filter((n) => info.get(n.id)!.born <= index).length} calls</small></header>
       <svg viewBox={`0 0 ${width} ${height}`} style={{ maxHeight: height * 1.25 }}>
         {full.nodes.map((n) => {
           const me = info.get(n.id)!
@@ -209,8 +257,8 @@ export function Tree({ nodes, index, active }: { nodes: TreeNode[]; index: numbe
           const done = me.dead >= 0 && me.dead <= index
           return (
             <g key={n.id} className={`${me.born <= index ? 'on' : ''} ${done ? 'done' : ''} ${n.id === active ? 'active' : ''}`} style={{ transform: `translate(${X(n.x)}px, ${Y(n.depth)}px)` }}>
-              <text y={5} textAnchor="middle">{clip(n.label, 14)}</text>
-              {done && me.result && me.result !== 'None' && <text className="result" y={23} textAnchor="middle">{clip(me.result, 8)}</text>}
+              <text y={5} textAnchor="middle">{label(n.label)}</text>
+              {done && me.result && me.result !== 'None' && <text className="result" y={23} textAnchor="middle">{clip(me.result, 14)}</text>}
             </g>
           )
         })}

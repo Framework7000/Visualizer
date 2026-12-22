@@ -21,6 +21,7 @@ const Line = ({ d }: { d: string }) => (
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: '/', label: 'Home', icon: 'home' },
+  { to: '/lessons', label: 'Lessons', icon: 'book' },
   { to: '/visualiser', label: 'Learn', icon: 'learn' },
   { to: '/exercises', label: 'Challenges', icon: 'quests' },
   { to: '/workbench', label: 'Workbench', icon: 'web' },

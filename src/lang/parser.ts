@@ -483,14 +483,26 @@ class ExprParser {
   }
 
   private parseComparison(): Expr {
-    const first = this.parseAdd()
+    const first = this.parseBits()
     const rest: { op: string; right: Expr }[] = []
     let op = this.compareOp()
     while (op) {
-      rest.push({ op, right: this.parseAdd() })
+      rest.push({ op, right: this.parseBits() })
       op = this.compareOp()
     }
     return rest.length ? { kind: 'compare', first, rest } : first
+  }
+
+  // Bit operators, loosest first: | then ^ then & then << >>
+  private parseBits(level = 0): Expr {
+    const ops = [['|'], ['^'], ['&'], ['<<', '>>']][level]
+    if (!ops) return this.parseAdd()
+    let left = this.parseBits(level + 1)
+    while (this.at('op') && ops.includes(this.peek()!.value)) {
+      const op = this.tokens[this.pos++].value
+      left = { kind: 'binary', op, left, right: this.parseBits(level + 1) }
+    }
+    return left
   }
 
   private parseAdd(): Expr {

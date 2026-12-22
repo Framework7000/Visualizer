@@ -11,6 +11,7 @@ import { startActivityTimer, useProgress } from './lib/progress'
 import HomePage from './pages/HomePage'
 
 const VisualiserPage = lazy(() => import('./pages/VisualiserPage'))
+const LessonsPage = lazy(() => import('./pages/LessonsPage'))
 const ExercisesPage = lazy(() => import('./pages/ExercisesPage'))
 const ChallengePage = lazy(() => import('./pages/ChallengePage'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
@@ -54,6 +55,7 @@ export default function App() {
             <Route element={<PortalLayout theme={theme} onToggleTheme={toggleTheme} soundEnabled={sound} onToggleSound={toggleSound} onShare={() => setShareOpen(true)} />}>
               <Route index element={<HomePage />} />
               <Route path="visualiser" element={<VisualiserPage />} />
+              <Route path="lessons" element={<LessonsPage />} />
               <Route path="exercises" element={<ExercisesPage />} />
               <Route path="exercises/:id" element={<ChallengePage />} />
               <Route path="workbench" element={<WorkbenchPage />} />

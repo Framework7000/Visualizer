@@ -37,7 +37,7 @@ const ADVANCED = new Set([
 ])
 
 const THREE_CHAR_OPS = new Set(['**=', '//='])
-const TWO_CHAR_OPS = new Set(['==', '!=', '<=', '>=', '//', '**', '+=', '-=', '*=', '/=', '%='])
+const TWO_CHAR_OPS = new Set(['==', '!=', '<=', '>=', '//', '**', '+=', '-=', '*=', '/=', '%=', '<<', '>>'])
 
 export class TokenizeError extends Error {}
 export class UnsupportedSyntax extends Error {}
@@ -45,7 +45,7 @@ export class UnsupportedSyntax extends Error {}
 const SINGLE: Record<string, TokenType> = {
   '(': 'lparen', ')': 'rparen', '[': 'lbracket', ']': 'rbracket', '{': 'lbrace', '}': 'rbrace',
   ',': 'comma', ':': 'colon', '.': 'dot',
-  '=': 'op', '+': 'op', '-': 'op', '*': 'op', '/': 'op', '%': 'op', '<': 'op', '>': 'op',
+  '=': 'op', '+': 'op', '-': 'op', '*': 'op', '/': 'op', '%': 'op', '<': 'op', '>': 'op', '&': 'op', '|': 'op', '^': 'op',
 }
 
 export function tokenizeLine(text: string): Token[] {
@@ -103,6 +103,7 @@ export function tokenizeLine(text: string): Token[] {
 
     const three = text.slice(i, i + 3)
     const two = text.slice(i, i + 2)
+    if (/^([&|^]|<<|>>)=/.test(three)) throw new UnsupportedSyntax(`"${two}"`)
     if (THREE_CHAR_OPS.has(three)) {
       tokens.push({ type: 'op', value: three, col })
       i += 3
@@ -116,7 +117,7 @@ export function tokenizeLine(text: string): Token[] {
 
     const type = SINGLE[ch]
     if (!type) {
-      if ('@&|^~;\\'.includes(ch)) throw new UnsupportedSyntax(`"${ch}"`)
+      if ('@~;\\'.includes(ch)) throw new UnsupportedSyntax(`"${ch}"`)
       throw new TokenizeError(`I don't understand the symbol "${ch}".`)
     }
     tokens.push({ type, value: ch, col })

@@ -11,7 +11,7 @@ export type Check =
   // The turtle drawing must have the same shape (any position or direction).
   | { type: 'drawing' }
 
-export type Track = 'First Steps' | 'Loops' | 'Decisions' | 'Lists' | 'Functions' | 'Turtle Art'
+export type Track = 'Text' | 'Numbers' | 'Data' | 'Algorithms' | 'First Steps' | 'Loops' | 'Decisions' | 'Lists' | 'Functions' | 'Turtle Art'
 export type Level = 'Easy' | 'Medium' | 'Hard'
 
 export interface Challenge {
@@ -29,13 +29,17 @@ export interface Challenge {
   mustUse?: string[]
 }
 
-export const TRACKS: { name: Track; icon: 'steps' | 'loop' | 'fork' | 'list' | 'func' | 'turtle'; blurb: string; color: string }[] = [
+export const TRACKS: { name: Track; icon: 'steps' | 'loop' | 'fork' | 'list' | 'func' | 'turtle' | 'board' | 'bolt' | 'dash' | 'leaders'; blurb: string; color: string }[] = [
   { name: 'First Steps', icon: 'steps', blurb: 'Print, variables and math', color: '#38BDF8' },
   { name: 'Loops', icon: 'loop', blurb: 'Repeat without retyping', color: '#8B72FF' },
   { name: 'Decisions', icon: 'fork', blurb: 'Make your code choose', color: '#F59E0B' },
   { name: 'Lists', icon: 'list', blurb: 'Store and search many things', color: '#34D399' },
   { name: 'Functions', icon: 'func', blurb: 'Build your own commands', color: '#FF6AC6' },
   { name: 'Turtle Art', icon: 'turtle', blurb: 'Draw with code', color: '#2DD4BF' },
+  { name: 'Text', icon: 'board', blurb: 'Letters, words and secret codes', color: '#FB923C' },
+  { name: 'Numbers', icon: 'bolt', blurb: 'Primes, binary and remainders', color: '#22D3EE' },
+  { name: 'Data', icon: 'dash', blurb: 'Dictionaries, stacks and tables', color: '#F472B6' },
+  { name: 'Algorithms', icon: 'leaders', blurb: 'Sort, search and plan', color: '#A78BFA' },
 ]
 
 export const XP: Record<Level, number> = { Easy: 20, Medium: 35, Hard: 50 }
@@ -298,6 +302,364 @@ export const CHALLENGES: Challenge[] = [
     solution: `size = 10\nfor i in range(12):\n    forward(size)\n    right(90)\n    size += 10`,
     hints: ['Use a loop with 12 rounds.', 'Go forward by size, turn, then make size 10 bigger.'],
     check: { type: 'drawing' },
+  },
+
+  // ---- Text ----
+  {
+    id: "shout", title: "Shout It", track: 'Text', level: 'Easy', grades: '3–5',
+    goal: "Print the word in capital letters with an exclamation mark at the end.",
+    example: "howdy prints HOWDY!",
+    starter: `word = "howdy"
+`,
+    solution: `word = "howdy"
+print(word.upper() + "!")`,
+    hints: ["word.upper() gives the word in capitals.", "Join text with +, like word.upper() + \"!\""],
+    check: { type: 'output', cases: [{ word: "texas" }] },
+  },
+  {
+    id: "initials", title: "Initials", track: 'Text', level: 'Easy', grades: '4–6',
+    goal: "Print the first letter of each name, joined together.",
+    example: "Ada Lovelace prints AL",
+    starter: `first = "Ada"
+last = "Lovelace"
+`,
+    solution: `first = "Ada"
+last = "Lovelace"
+print(first[0] + last[0])`,
+    hints: ["first[0] is the first letter.", "Add the two letters together with +."],
+    check: { type: 'output', cases: [{ first: "Alan", last: "Turing" }] },
+  },
+  {
+    id: "vowels", title: "Vowel Counter", track: 'Text', level: 'Medium', grades: '5–7',
+    goal: "Count how many vowels (a, e, i, o, u) are in the word and print the number.",
+    example: "armadillo prints 4",
+    starter: `word = "armadillo"
+count = 0
+`,
+    solution: `word = "armadillo"
+count = 0
+for letter in word:
+    if letter in "aeiou":
+        count += 1
+print(count)`,
+    hints: ["Loop with: for letter in word:", "Check with: if letter in \"aeiou\":"],
+    check: { type: 'output', cases: [{ word: "sky" }, { word: "queue" }] },
+  },
+  {
+    id: "palindrome", title: "Mirror Check", track: 'Text', level: 'Medium', grades: '6–8',
+    goal: "Write is_mirror(word). It gives back True when the word reads the same backwards.",
+    example: "racecar gives True",
+    starter: `def is_mirror(word):
+    pass
+
+print(is_mirror("racecar"))`,
+    solution: `def is_mirror(word):
+    return word == word[::-1]
+
+print(is_mirror("racecar"))`,
+    hints: ["Build the word backwards first.", "word[::-1] is the word backwards. Compare it with word."],
+    check: { type: 'function', calls: ['is_mirror("racecar")', 'is_mirror("robot")', 'is_mirror("noon")', 'is_mirror("ab")'] },
+  },
+  {
+    id: "caesar", title: "Secret Code", track: 'Text', level: 'Hard', grades: '7–8',
+    goal: "Write encode(text, shift). Move every capital letter forward by shift places. After Z comes A again.",
+    example: "HOWDY with 3 gives KRZGB",
+    starter: `def encode(text, shift):
+    secret = ""
+    return secret
+
+print(encode("HOWDY", 3))`,
+    solution: `def encode(text, shift):
+    secret = ""
+    for letter in text:
+        spot = (ord(letter) - 65 + shift) % 26
+        secret += chr(spot + 65)
+    return secret
+
+print(encode("HOWDY", 3))`,
+    hints: ["ord(\"A\") is 65, so ord(letter) - 65 is 0 for A, 1 for B.", "Add shift, then use % 26 to go back to A after Z.", "chr(number + 65) turns it back into a letter."],
+    check: { type: 'function', calls: ['encode("HOWDY", 3)', 'encode("XYZ", 3)', 'encode("A", 0)', 'encode("TEXAS", 13)'] },
+  },
+
+  // ---- Numbers ----
+  {
+    id: "leftovers", title: "Bus Trip", track: 'Numbers', level: 'Easy', grades: '4–6',
+    goal: "Each bus holds the same number of seats. Print how many full buses you fill, then how many people are left.",
+    example: "100 people and 44 seats prints 2 12",
+    starter: `people = 100
+seats = 44
+`,
+    solution: `people = 100
+seats = 44
+print(people // seats, people % seats)`,
+    hints: ["// gives the full buses.", "% gives the people left over."],
+    check: { type: 'output', cases: [{ people: 90 }, { people: 30, seats: 50 }] },
+  },
+  {
+    id: "to-binary", title: "Into Binary", track: 'Numbers', level: 'Medium', grades: '6–8',
+    goal: "Write to_binary(n). Give back the number as text made of 0s and 1s. n is at least 1.",
+    example: "13 gives 1101",
+    starter: `def to_binary(n):
+    bits = ""
+    return bits
+
+print(to_binary(13))`,
+    solution: `def to_binary(n):
+    bits = ""
+    while n > 0:
+        bits = str(n % 2) + bits
+        n = n // 2
+    return bits
+
+print(to_binary(13))`,
+    hints: ["n % 2 gives the last bit.", "Put each new bit in front: bits = str(n % 2) + bits", "Then cut n in half with n // 2, until it is 0."],
+    check: { type: 'function', calls: ['to_binary(13)', 'to_binary(1)', 'to_binary(8)', 'to_binary(255)'] },
+  },
+  {
+    id: "gcd", title: "Biggest Shared Divider", track: 'Numbers', level: 'Medium', grades: '6–8',
+    goal: "Write gcd(a, b). Give back the biggest number that divides both with nothing left.",
+    example: "gcd(48, 18) is 6",
+    starter: `def gcd(a, b):
+    pass
+
+print(gcd(48, 18))`,
+    solution: `def gcd(a, b):
+    while b != 0:
+        a, b = b, a % b
+    return a
+
+print(gcd(48, 18))`,
+    hints: ["Euclid found a trick: replace a with b, and b with a % b.", "Stop when b is 0. Then a is the answer."],
+    check: { type: 'function', calls: ['gcd(48, 18)', 'gcd(7, 5)', 'gcd(100, 25)', 'gcd(9, 9)'] },
+  },
+  {
+    id: "prime", title: "Prime or Not", track: 'Numbers', level: 'Medium', grades: '6–8',
+    goal: "Write is_prime(n). It gives back True when only 1 and n divide it. 1 is not prime.",
+    starter: `def is_prime(n):
+    pass
+
+print(is_prime(13))`,
+    solution: `def is_prime(n):
+    if n < 2:
+        return False
+    for d in range(2, n):
+        if n % d == 0:
+            return False
+    return True
+
+print(is_prime(13))`,
+    hints: ["Try every number from 2 up to n - 1.", "If n % d == 0, it is not prime: return False.", "Return True only after the loop has finished."],
+    check: { type: 'function', calls: ['is_prime(13)', 'is_prime(1)', 'is_prime(2)', 'is_prime(21)', 'is_prime(97)'] },
+  },
+  {
+    id: "collatz", title: "The 3n + 1 Puzzle", track: 'Numbers', level: 'Hard', grades: '6–8',
+    goal: "Start with n. If it is even, halve it. If it is odd, multiply by 3 and add 1. Print how many steps it takes to reach 1.",
+    example: "6 prints 8",
+    starter: `n = 6
+steps = 0
+`,
+    solution: `n = 6
+steps = 0
+while n != 1:
+    if n % 2 == 0:
+        n = n // 2
+    else:
+        n = n * 3 + 1
+    steps += 1
+print(steps)`,
+    hints: ["Use while n != 1:", "n % 2 == 0 means n is even.", "Halve with // so the number stays whole."],
+    check: { type: 'output', cases: [{ n: 1 }, { n: 7 }, { n: 27 }] },
+  },
+
+  // ---- Data ----
+  {
+    id: "price-tag", title: "Price Tag", track: 'Data', level: 'Easy', grades: '5–7',
+    goal: "Look up the price of the wanted snack in the dictionary and print it.",
+    starter: `prices = {"taco": 3, "chips": 2, "juice": 4}
+want = "taco"
+`,
+    solution: `prices = {"taco": 3, "chips": 2, "juice": 4}
+want = "taco"
+print(prices[want])`,
+    hints: ["Square brackets look up a key: prices[\"taco\"]", "Use the variable want as the key."],
+    check: { type: 'output', cases: [{ want: "juice" }, { want: "chips" }] },
+  },
+  {
+    id: "word-count", title: "Count the Votes", track: 'Data', level: 'Medium', grades: '6–8',
+    goal: "Write count_votes(votes). Give back a dictionary with how many votes each name got.",
+    starter: `def count_votes(votes):
+    counts = {}
+    return counts
+
+print(count_votes(["Ana", "Ben", "Ana"]))`,
+    solution: `def count_votes(votes):
+    counts = {}
+    for name in votes:
+        counts[name] = counts.get(name, 0) + 1
+    return counts
+
+print(count_votes(["Ana", "Ben", "Ana"]))`,
+    hints: ["Loop over the votes.", "counts.get(name, 0) gives 0 when the name is new.", "Store counts.get(name, 0) + 1 back into counts[name]."],
+    check: { type: 'function', calls: ['count_votes(["Ana", "Ben", "Ana"])', 'count_votes([])', 'count_votes(["x", "x", "x"])'] },
+  },
+  {
+    id: "row-sum", title: "Row Totals", track: 'Data', level: 'Medium', grades: '7–8',
+    goal: "Write row_totals(table). Give back a list with the sum of each row.",
+    example: "[[3, 5], [4, 1]] gives [8, 5]",
+    starter: `def row_totals(table):
+    totals = []
+    return totals
+
+print(row_totals([[3, 5], [4, 1]]))`,
+    solution: `def row_totals(table):
+    totals = []
+    for row in table:
+        totals.append(sum(row))
+    return totals
+
+print(row_totals([[3, 5], [4, 1]]))`,
+    hints: ["Each row is a list of its own.", "sum(row) adds up one row. Append it to totals."],
+    check: { type: 'function', calls: ['row_totals([[3, 5], [4, 1]])', 'row_totals([[1, 1, 1]])', 'row_totals([])'] },
+  },
+  {
+    id: "undo", title: "Undo Button", track: 'Data', level: 'Medium', grades: '6–8',
+    goal: "Go through the actions. \"undo\" removes the last typed word; anything else is typed. Print the list that is left.",
+    starter: `actions = ["cat", "dog", "undo", "fox"]
+stack = []
+`,
+    solution: `actions = ["cat", "dog", "undo", "fox"]
+stack = []
+for a in actions:
+    if a == "undo":
+        stack.pop()
+    else:
+        stack.append(a)
+print(stack)`,
+    hints: ["Use stack.append( ) to type a word.", "stack.pop( ) removes the last one."],
+    check: { type: 'output', cases: [{ actions: ["a", "b", "undo", "undo", "c"] }] },
+  },
+  {
+    id: "brackets", title: "Matching Brackets", track: 'Data', level: 'Hard', grades: '7–8',
+    goal: "Write balanced(text). Give back True when every ( has its own ) after it.",
+    starter: `def balanced(text):
+    pass
+
+print(balanced("(()())"))`,
+    solution: `def balanced(text):
+    open_now = 0
+    for ch in text:
+        if ch == "(":
+            open_now += 1
+        elif ch == ")":
+            open_now -= 1
+            if open_now < 0:
+                return False
+    return open_now == 0
+
+print(balanced("(()())"))`,
+    hints: ["Count the brackets that are open right now.", "If the count goes below 0, a ) came too early.", "At the end the count must be 0."],
+    check: { type: 'function', calls: ['balanced("(()())")', 'balanced("(()")', 'balanced(")(")', 'balanced("")'] },
+  },
+
+  // ---- Algorithms ----
+  {
+    id: "make-change", title: "Making Change", track: 'Algorithms', level: 'Medium', grades: '6–8',
+    goal: "Write coins(cents). Give back the smallest number of coins, using 25, 10, 5 and 1.",
+    example: "68 cents needs 7 coins",
+    starter: `def coins(cents):
+    count = 0
+    return count
+
+print(coins(68))`,
+    solution: `def coins(cents):
+    count = 0
+    for value in [25, 10, 5, 1]:
+        count += cents // value
+        cents = cents % value
+    return count
+
+print(coins(68))`,
+    hints: ["Always use the biggest coin first.", "cents // 25 is the number of quarters. cents % 25 is what is left."],
+    check: { type: 'function', calls: ['coins(68)', 'coins(100)', 'coins(4)', 'coins(0)'] },
+  },
+  {
+    id: "is-sorted", title: "Already Sorted?", track: 'Algorithms', level: 'Easy', grades: '5–7',
+    goal: "Write is_sorted(items). Give back True when no item is bigger than the one after it.",
+    starter: `def is_sorted(items):
+    pass
+
+print(is_sorted([1, 3, 3, 8]))`,
+    solution: `def is_sorted(items):
+    for i in range(len(items) - 1):
+        if items[i] > items[i + 1]:
+            return False
+    return True
+
+print(is_sorted([1, 3, 3, 8]))`,
+    hints: ["Compare each item with its neighbor, items[i + 1].", "Stop the loop one before the end: range(len(items) - 1)"],
+    check: { type: 'function', calls: ['is_sorted([1, 3, 3, 8])', 'is_sorted([2, 1])', 'is_sorted([5])', 'is_sorted([1, 2, 9, 4])'] },
+  },
+  {
+    id: "selection-sort", title: "Pick the Smallest", track: 'Algorithms', level: 'Hard', grades: '7–8',
+    goal: "Write my_sort(items) without using sort or sorted. Give back the list from small to big.",
+    starter: `def my_sort(items):
+    return items
+
+print(my_sort([5, 2, 9, 1]))`,
+    solution: `def my_sort(items):
+    for i in range(len(items)):
+        small = i
+        for j in range(i + 1, len(items)):
+            if items[j] < items[small]:
+                small = j
+        items[i], items[small] = items[small], items[i]
+    return items
+
+print(my_sort([5, 2, 9, 1]))`,
+    hints: ["Find the smallest item from place i to the end.", "Swap it into place i. Then do the same for i + 1.", "Swap with: items[i], items[small] = items[small], items[i]"],
+    check: { type: 'function', calls: ['my_sort([5, 2, 9, 1])', 'my_sort([3, 3, 1])', 'my_sort([])', 'my_sort([4, 3, 2, 1])'] },
+  },
+  {
+    id: "stairs", title: "Climb the Stairs", track: 'Algorithms', level: 'Hard', grades: '7–8',
+    goal: "You climb 1 or 2 steps at a time. Write ways(n): in how many ways can you climb n steps?",
+    example: "4 steps can be climbed in 5 ways",
+    starter: `def ways(n):
+    pass
+
+print(ways(4))`,
+    solution: `def ways(n):
+    a, b = 1, 1
+    for i in range(n - 1):
+        a, b = b, a + b
+    return b
+
+print(ways(4))`,
+    hints: ["1 step has 1 way. 2 steps have 2 ways.", "To reach step n, you came from n - 1 or from n - 2. Add those two."],
+    check: { type: 'function', calls: ['ways(4)', 'ways(1)', 'ways(2)', 'ways(10)'] },
+  },
+  {
+    id: "shortest", title: "Fewest Stops", track: 'Algorithms', level: 'Hard', grades: '7–8',
+    goal: "Write stops(roads, start, goal). Give back the smallest number of roads from start to goal, or -1 if there is no way.",
+    starter: `def stops(roads, start, goal):
+    return -1
+
+print(stops({"A": ["B", "C"], "B": ["D"], "C": [], "D": []}, "A", "D"))`,
+    solution: `def stops(roads, start, goal):
+    queue = [start]
+    far = {start: 0}
+    while queue:
+        node = queue.pop(0)
+        if node == goal:
+            return far[node]
+        for friend in roads[node]:
+            if friend not in far:
+                far[friend] = far[node] + 1
+                queue.append(friend)
+    return -1
+
+print(stops({"A": ["B", "C"], "B": ["D"], "C": [], "D": []}, "A", "D"))`,
+    hints: ["This is breadth-first search. Keep a queue of places to visit.", "Remember how far each place is: far[friend] = far[node] + 1", "Skip places that are already in far."],
+    check: { type: 'function', calls: ['stops({"A": ["B", "C"], "B": ["D"], "C": [], "D": []}, "A", "D")', 'stops({"A": ["B"], "B": [], "C": []}, "A", "C")', 'stops({"A": []}, "A", "A")'] },
   },
 ]
 

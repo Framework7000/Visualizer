@@ -529,6 +529,12 @@ class Interpreter {
       }
     }
     if (op === '%' && typeof l === 'string') this.unsupported('Text with %')
+    if ('&|^<<>>'.includes(op)) {
+      if (typeof l === 'boolean' && typeof r === 'boolean' && op.length === 1) return op === '&' ? l && r : op === '|' ? l || r : l !== r
+      const [x, y] = [BigInt(this.whole(l)), BigInt(this.whole(r))]
+      if (op.length === 2 && (y < 0n || y > 200n)) this.fail('That is too far to shift.')
+      return Number(op === '&' ? x & y : op === '|' ? x | y : op === '^' ? x ^ y : op === '<<' ? x << y : x >> y)
+    }
     const a = this.num(l)
     const b = this.num(r)
     if (b === 0 && (op === '/' || op === '//' || op === '%')) this.fail('You cannot divide by zero.')
@@ -1291,6 +1297,8 @@ function pyRepr(v: Value): string {
   }
   if (Array.isArray(v)) return tuples.has(v) ? `(${v.map(pyRepr).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map(pyRepr).join(', ')}]`
   if (v !== null && typeof v === 'object') return `{${v.entries.map(([, x], i) => `${pyRepr(v.keys![i])}: ${pyRepr(x)}`).join(', ')}}`
+  // Printed decimals show every digit, as in Python; the pictures round them.
+  if (typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)) return String(v).replace(/e([+-])(\d)$/, 'e$10$2')
   return formatValue(v)
 }
 

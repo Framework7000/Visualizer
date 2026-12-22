@@ -41,7 +41,7 @@ export default function HomePage() {
         <span>Step by Step</span>
       </h1>
       <div className="cx-go">
-        <Link className="cx-run big" to="/visualiser"><Icon name="learn" size={18} />Start Learning</Link>
+        <Link className="cx-run big" to="/lessons"><Icon name="learn" size={18} />Start Learning</Link>
         <Link className="cx-quiet big" to="/exercises"><Icon name="quests" size={20} />Challenges</Link>
       </div>
       <LiveDemo />
