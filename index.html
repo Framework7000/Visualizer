@@ -18,18 +18,18 @@
         #boot { --bt-page: #0B0812; --bt-ink: #F4EFFC; --bt-rail: rgb(196 176 255 / .16); position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; justify-items: center; gap: min(7vmin, 58px); overflow: hidden; background: var(--bt-page); transition: opacity .55s ease .1s; }
         [data-theme='light'] #boot { --bt-page: #FBFAFF; --bt-ink: #1E1338; --bt-rail: rgb(60 30 120 / .12); }
         #boot::before, #boot::after { content: ''; position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; opacity: .34; animation: bt-drift 7s ease-in-out infinite alternate; } #boot::before { left: -42vmax; top: -48vmax; background: radial-gradient(closest-side, #7C3AED, transparent); } #boot::after { right: -46vmax; bottom: -52vmax; background: radial-gradient(closest-side, #0EA5E9, transparent); animation-delay: -3s; }
-        #boot > * { position: relative; z-index: 1; } #boot svg { width: min(46vmin, 380px); overflow: visible; transition: transform .6s cubic-bezier(.6, 0, .8, .3); }
+        #boot > * { position: relative; z-index: 1; } #boot svg.mark { width: min(40vmin, 330px); overflow: visible; transition: transform .6s cubic-bezier(.6, 0, .8, .3); }
         #boot .s { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bt-draw .75s cubic-bezier(.6, 0, .2, 1) forwards; } #boot .s2 { animation-delay: .22s; } #boot .s3 { animation-delay: .4s; }
         #boot .base { transform-origin: 32px 40px; animation: bt-base .7s .62s cubic-bezier(.3, 1.4, .5, 1) both; }
         #boot .tas { transform-origin: 59.5px 25px; animation: bt-tas .5s .95s cubic-bezier(.3, 1.4, .5, 1) both, bt-swing 1.7s 1.45s ease-in-out infinite; }
         #boot .all { animation: bt-float 2.6s 1.2s ease-in-out infinite; }
-        #boot .bar { width: min(34vmin, 270px); height: 5px; border-radius: 3px; background: var(--bt-rail); overflow: hidden; } #boot .bar i { display: block; height: 100%; width: 45%; border-radius: 3px; background: linear-gradient(90deg, #8E5BFF, #38BDF8, #FF6AC6); animation: bt-run 1.25s cubic-bezier(.55, .1, .4, .95) infinite; }
-        #boot.out { opacity: 0; pointer-events: none; } #boot.out svg { transform: scale(1.7); }
+        #boot .orbit { position: absolute; width: min(104vmin, 860px); max-width: 96vw; left: 50%; top: 50%; overflow: visible; transform: translate(-50%, -50%) rotate(-12deg); animation: bt-in .7s .9s both; } #boot .orbit.back { z-index: 0; } #boot .orbit.front { z-index: 2; } @keyframes bt-in { from { opacity: 0; } }
+        #boot.out { opacity: 0; pointer-events: none; } #boot.out svg.mark { transform: scale(1.7); }
         @keyframes bt-draw { to { stroke-dashoffset: 0; } } @keyframes bt-base { from { opacity: 0; transform: translateY(12px) scale(.6); } } @keyframes bt-tas { from { opacity: 0; transform: rotate(-70deg) scale(.4); } } @keyframes bt-swing { 25% { transform: rotate(13deg); } 75% { transform: rotate(-11deg); } } @keyframes bt-float { 50% { transform: translateY(-1.6px); } } @keyframes bt-run { from { transform: translateX(-105%); } to { transform: translateX(230%); } } @keyframes bt-drift { to { transform: translate(9vmax, 7vmax); } }
-        @media (prefers-reduced-motion: reduce) { #boot *, #boot::before, #boot::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; } }
+        @media (prefers-reduced-motion: reduce) { #boot .orbit { display: none; } #boot *, #boot::before, #boot::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; } }
       </style>
       <script>try { document.documentElement.setAttribute('data-theme', localStorage.getItem('gradenext:theme') === 'light' ? 'light' : 'dark') } catch (e) { /* private mode */ }</script>
-      <svg viewBox="0 5 64 54" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg class="mark" viewBox="0 5 64 54" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <defs>
           <linearGradient id="bt-a" x1="5" y1="8" x2="26" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#22D3EE" /><stop offset="1" stop-color="#3B82F6" /></linearGradient>
           <linearGradient id="bt-b" x1="36" y1="8" x2="58" y2="38" gradientUnits="userSpaceOnUse"><stop stop-color="#A78BFA" /><stop offset="1" stop-color="#D946EF" /></linearGradient>
@@ -43,7 +43,23 @@
           <g class="tas"><path d="M59.500 25v16" stroke="#FBBF24" stroke-width="3.6" /><path d="M59.500 41l-3 9h6z" fill="#FBBF24" stroke="#FBBF24" stroke-width="2.6" /></g>
         </g>
       </svg>
-      <div class="bar"><i></i></div>
+      <script>
+        // lights circle the logo, behind it and in front of it; no bar and no words
+        (function (d) {
+          var D = 3.4
+          function orbit(front) {
+            var o = '<svg class="orbit ' + (front ? 'front' : 'back') + '" viewBox="-130 -60 260 120" aria-hidden="true"><path d="M-110 0A110 34 0 0 ' + (front ? 0 : 1) + ' 110 0" fill="none" stroke="#8E5BFF" stroke-opacity=".25" stroke-width="1.2"/>'
+            ;['#22D3EE', '#D946EF', '#FBBF24'].forEach(function (c, i) {
+              for (var t = 0; t < 7; t++) {
+                var at = '-' + (D - (t * 0.055 - i * D / 3 + D) % D).toFixed(3) + 's', big = 1 - t / 8
+                o += '<circle fill="' + c + '" fill-opacity="' + (t ? 0.5 * big : 1).toFixed(2) + '" r="0"><animateMotion dur="' + D + 's" begin="' + at + '" repeatCount="indefinite" path="M-110 0A110 34 0 0 0 110 0A110 34 0 0 0 -110 0"/><animate attributeName="r" dur="' + D + 's" begin="' + at + '" repeatCount="indefinite" values="' + (front ? [3.4, 5, 3.4, 0, 0] : [0, 0, 3.4, 2, 3.4]).map(function (n) { return (n * big).toFixed(2) }).join(';') + '" keyTimes="' + (front ? '0;.25;.5;.501;1' : '0;.499;.5;.75;1') + '"/></circle>'
+              }
+            })
+            return o + '</svg>'
+          }
+          var b = d.getElementById('boot'); b.insertAdjacentHTML('afterbegin', orbit(false)); b.insertAdjacentHTML('beforeend', orbit(true))
+        })(document)
+      </script>
     </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
