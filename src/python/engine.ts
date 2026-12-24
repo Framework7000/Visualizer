@@ -124,3 +124,8 @@ export async function runIn(py: Pyodide, code: string, answers: string[], seed: 
 }
 
 export const checkIn = (py: Pyodide, code: string): string => call(py, `gn_engine.check(_gn_a['code'])`, { code })
+export async function tryIn(py: Pyodide, code: string): Promise<string> { // does it work? without recording the steps
+  const wanted = JSON.parse(call(py, `gn_engine.needs(_gn_a['code'])`, { code })) as string[]
+  if (wanted.length) await py.loadPackagesFromImports(wanted.map((w) => `import ${w}`).join('\n'), { messageCallback: () => {}, errorCallback: () => {} }).catch(() => {})
+  return call(py, `gn_engine.attempt(_gn_a['code'])`, { code })
+}

@@ -289,7 +289,9 @@ export function TurtleView({ frames, index }: { frames: Frame[]; index: number }
     const pad = Math.max(24, (Math.max(x1 - x0, y1 - y0)) * 0.12)
     return { x: x0 - pad, y: y0 - pad, w: Math.max(x1 - x0 + pad * 2, 120), h: Math.max(y1 - y0 + pad * 2, 100) }
   }, [frames])
-  const t = frames[index]?.turtle
+  // Before its first command the turtle already waits in the middle.
+  const rest = useMemo(() => { const f = frames.find((x) => x.turtle)?.turtle; return f && { ...f, x: 0, y: 0, angle: f.lines.length ? f.angle : 90, lines: [], fills: [], words: [] } }, [frames])
+  const t = frames[index]?.turtle ?? rest
   const before = frames[index - 1]?.turtle?.lines.length ?? 0
   const lines = t?.lines ?? []
   const old = before <= lines.length ? lines.slice(0, before) : lines
@@ -311,7 +313,7 @@ export function TurtleView({ frames, index }: { frames: Frame[]; index: number }
   const s = size / 260
   return (
     <section className="cx-card cx-turtle">
-      <header><b>turtle canvas</b>{t && <small>x {Math.round(t.x)} · y {Math.round(t.y)} · {((Math.round(t.angle) % 360) + 360) % 360}°</small>}</header>
+      <header><b>turtle</b>{t && <small>x {Math.round(t.x)} · y {Math.round(t.y)} · {((Math.round(t.angle) % 360) + 360) % 360}°</small>}</header>
       <svg viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMidYMid meet">
         {t?.paper && <rect x={view.x} y={view.y} width={view.w} height={view.h} rx={s * 14} fill={t.paper} />}
         {t?.fills?.map((f, i) => <polygon key={i} points={f.points.map(([x, y]) => `${x},${-y}`).join(' ')} fill={f.color} opacity={0.75} />)}

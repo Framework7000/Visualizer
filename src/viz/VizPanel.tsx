@@ -28,7 +28,7 @@ interface Props {
   empty?: ReactNode
   plain?: boolean // only the output, without the animation
   onAnswer?: (text: string) => void // the program asked something and got this answer
-  oops?: string // shown instead of the first hint when the code has a mistake
+  oops?: Oops // the code has a mistake: said at the end of the steps, or at once when there are none
 }
 
 const INDEX_NAMES = new Set(['i', 'j', 'k', 'idx', 'index', 'pos', 'lo', 'hi', 'low', 'high', 'mid', 'left', 'right', 'start', 'end', 'min_index', 'max_index', 'pivot', 'smallest'])
@@ -75,7 +75,7 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
     <MotionConfig reducedMotion="user" transition={{ type: 'spring', duration: move, bounce: 0.1 }}>
       <div className="cx-viz" ref={root} style={{ '--move': `${move}s` } as React.CSSProperties}>
         {plain && !busy && frame ? <Output plain lines={all} all={all} fresh={false} room={box.h} width={box.w} images={images} onAnswer={asking} /> : <>
-        <Narration frame={busy ? undefined : frame} index={index} oops={oops} />
+        <Narration frame={busy ? undefined : frame} index={index} oops={busy ? undefined : !frame || index === frames.length - 1 ? oops : undefined} />
         <div className="cx-stage">
           {busy ? (
             <div className="cx-busy"><div className="cx-snake"><i /><i /><i /><i /><i /></div><b>{busy}</b><span>The first run takes a few seconds.</span></div>
@@ -109,16 +109,18 @@ export function ShowStage({ frames, tree, index }: { frames: Frame[]; tree: Tree
   )
 }
 
-function Narration({ frame, index, oops }: { frame?: Frame; index: number; oops?: string }) {
+export interface Oops { title: string; why: string; bolt?: React.ReactNode }
+function Narration({ frame, index, oops }: { frame?: Frame; index: number; oops?: Oops }) {
+  if (oops) return <div className="cx-note k-oops wrong" role="alert"><span className="cx-kind">{oops.title}</span><div className="cx-note-text"><p title={oops.why}>{oops.why}</p></div>{oops.bolt}</div>
   const kind = frame?.kind ?? 'start'
   const loop = frame?.loop
   return (
-    <div className={`cx-note k-${kind} ${oops && !frame ? 'k-oops' : ''}`} aria-live="off">
-      <span className="cx-kind" key={kind}>{oops && !frame ? 'Oops' : KIND[kind]}</span>
+    <div className={`cx-note k-${kind}`} aria-live="off">
+      <span className="cx-kind" key={kind}>{KIND[kind]}</span>
       <div className="cx-note-text">
         <AnimatePresence initial={false} mode="popLayout">
           <motion.p key={index + (frame?.note ?? '')} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -14 }} title={frame?.note}>
-            {frame?.note ?? oops ?? 'Press Run to watch your code come alive.'}
+            {frame?.note ?? 'Press Run to watch your code come alive.'}
           </motion.p>
         </AnimatePresence>
       </div>

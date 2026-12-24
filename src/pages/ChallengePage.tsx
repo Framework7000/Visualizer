@@ -95,6 +95,7 @@ function Quest({ c }: { c: Challenge }) {
   const fresh = result.code === code
   const line = fresh && playback.index > 0 ? result.frames[playback.index]?.line ?? 0 : 0
   const error = fresh ? result.error : null
+  const wrongLine = result.errorLine ? `Line ${result.errorLine} is wrong` : 'Something is wrong'
 
   return (
     <div className="cx-studio">
@@ -146,7 +147,7 @@ function Quest({ c }: { c: Challenge }) {
               )}
             </AnimatePresence>
           </div>
-          {error && sheet === 'none' && <div className="cx-error" role="status"><b>{result.errorLine ? `Line ${result.errorLine}` : 'Oops'}</b><span>{result.unsupported ? `${error} Challenges use the basics only, so try another way.` : error}</span><Bolt line={result.errorLine} onFix={fixIt} /></div>}
+          {error && sheet === 'none' && <div className="cx-error" role="alert"><p><b>{wrongLine}</b><span>{result.unsupported ? `${error} Challenges use the basics only, so try another way.` : error}</span></p><Bolt line={result.errorLine} onFix={fixIt} label /></div>}
           <Blocks onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run ghost" aria-label="Run" onClick={runNow}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>Run</button>
@@ -158,7 +159,7 @@ function Quest({ c }: { c: Challenge }) {
         </section>
         <Divider />
         <section className="cx-right">
-          <VizPanel plain={plain} frames={result.frames} tree={result.tree} playback={playback} oops={result.error ? (result.errorLine ? `Line ${result.errorLine}` : 'Tap the bolt') : undefined} empty={<Bolt big line={result.errorLine} onFix={fixIt} />} />
+          <VizPanel plain={plain} frames={result.frames} tree={result.tree} playback={playback} oops={error ? { title: wrongLine, why: error, bolt: <Bolt line={result.errorLine} onFix={fixIt} label /> } : undefined} empty={<Bolt big line={result.errorLine} onFix={fixIt} />} />
         </section>
       </div></div>
     </div>

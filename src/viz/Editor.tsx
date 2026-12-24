@@ -13,6 +13,7 @@ interface Props {
   onRun?: () => void
   activeLine: number // 1-based; 0 = none
   errorLine?: number | null
+  wrong?: number[] // other lines that cannot work either
   mended?: { line: number; key: number } | null // a line just repaired: a flash runs over it
   java?: boolean
 }
@@ -20,7 +21,9 @@ interface Props {
 const LINE = 24
 const PAD = 12
 
-export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, activeLine, errorLine, mended, java = false }, ref) {
+export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, activeLine, errorLine, wrong = [], mended, java = false }, ref) {
+  const bad = useMemo(() => [...new Set([...(errorLine ? [errorLine] : []), ...wrong])], [errorLine, wrong])
+  const text = useMemo(() => code.split('\n'), [code])
   const count = useMemo(() => code.split('\n').length, [code])
   const html = useMemo(() => highlightCode(code, java) + '\n', [code, java])
   const opens = (l: string) => (java ? /\{\s*(\/\/.*)?$/ : /:\s*(#.*)?$/).test(l)
@@ -161,14 +164,14 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
   return (
     <div className="cx-editor">
       <div className="cx-gutter" aria-hidden="true"><div ref={gutter}>
-        {Array.from({ length: count }, (_, i) => <div key={i} onPointerDown={(e) => lift(e, i)} className={`${i + 1 === activeLine ? 'now' : i + 1 === errorLine ? 'bad' : ''} ${lifted === i ? 'lifted' : ''}`}>{i + 1}</div>)}
+        {Array.from({ length: count }, (_, i) => <div key={i} onPointerDown={(e) => lift(e, i)} className={`${bad.includes(i + 1) ? 'bad' : i + 1 === activeLine ? 'now' : ''} ${lifted === i ? 'lifted' : ''}`}>{i + 1}</div>)}
       </div></div>
       <div className="cx-code">
         <div className="cx-code-back" ref={back} aria-hidden="true">
           {activeLine > 0 && <div className="cx-now" style={{ transform: `translateY(${PAD + (activeLine - 1) * LINE}px)` }}><i key={activeLine} /></div>}
           {gap !== null && <div className="cx-gap" style={{ transform: `translateY(${PAD + gap * LINE - 1.5}px)` }} />}
           {mended && <div key={mended.key} className="cx-mended" style={{ transform: `translateY(${PAD + (mended.line - 1) * LINE}px)` }}><i /></div>}
-          {!!errorLine && <div className="cx-bad" style={{ transform: `translateY(${PAD + (errorLine - 1) * LINE}px)` }} />}
+          {bad.map((n) => <div key={n} className="cx-bad" style={{ transform: `translateY(${PAD + (n - 1) * LINE}px)` }}>{/^\s*/.exec(text[n - 1] ?? '')![0]}<span>{(text[n - 1] ?? '').trim() || ' '}<i /></span><b>This line is wrong</b></div>)}
           <pre className={activeLine > 0 ? 'dim' : ''} dangerouslySetInnerHTML={{ __html: html }} />
           {activeLine > 0 && <pre className="lit" style={{ clipPath: `inset(${PAD + (activeLine - 1) * LINE}px -900px calc(100% - ${PAD + activeLine * LINE}px) 0)` }} dangerouslySetInnerHTML={{ __html: html }} />}
         </div>

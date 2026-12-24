@@ -2,6 +2,7 @@
 // Learn engine makes. Python reports a line just BEFORE it runs, so each step
 // here pairs a line with the state recorded right after it finished.
 
+import { plain as inWords } from '../lib/plain'
 import { formatValue, markAs } from '../lang/interpreter'
 import { Access, Frame, Heap, isDict, isObj, StepKind, TreeNode, TurtleLine, TurtleState, Value } from '../lang/types'
 import { bare, Terminal } from './terminal'
@@ -37,6 +38,7 @@ export interface RawTrace {
   words: ([number, number, string, string, number, string] | null)[]
   images: string[]
   source: string // the program as it ran, with paste mistakes repaired
+  wrong?: { text: string; line: number | null }[]
   lines: ([number, number, number, number, string, number] | null)[]
   fills: ({ points: [number, number][]; color: string } | null)[]
 }
@@ -87,7 +89,7 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
     const text = (src[at.line - 1] ?? '').trim()
     const { changed, writes, said } = diff(at.vars, after.vars)
     const inBody = after.k !== 'return' && (after.line === at.line ? after.inner : isInside(src, at.line, after.line))
-    if (after.k === 'exc') return push(at, after, { note: `Oops! ${clip(String(after.val), 70)}`, kind: 'oops', changed })
+    if (after.k === 'exc') return push(at, after, { note: clip(inWords(String(after.val), text), 90), kind: 'oops', changed })
     const waited = after.slept - at.slept
     const inline = at.inner ? /^(?:if|elif|else|while|for|try|except|with)\b.*?:\s+(.*)$/.exec(text)?.[1] ?? text : text
     if (at.inner) return plain(at, after, inline, changed, writes, said, waited)

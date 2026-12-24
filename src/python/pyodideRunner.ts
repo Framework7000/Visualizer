@@ -15,13 +15,15 @@ export interface PyRunResult {
   truncated: boolean // only the first part was recorded
   broken?: boolean // Python itself did not start
   ask: string | null // the question of an input() that still needs an answer
+  wrong: Mistake[] // every line that cannot work, not only the first
 }
+export interface Mistake { line: number | null; text: string }
 
 export interface RunOptions { answers?: string[]; seed?: number; onStatus?: (msg: string) => void }
 
 const LOAD_ERROR = 'Python could not start. Check the internet and press Run again.'
 const STUCK = 'This program was too heavy, so we stopped it. Try smaller numbers.'
-const none: PyRunResult = { frames: [], tree: [], output: '', images: [], error: null, errorLine: null, truncated: false, ask: null }
+const none: PyRunResult = { frames: [], tree: [], output: '', images: [], error: null, errorLine: null, truncated: false, ask: null, wrong: [] }
 
 // ---- Talking to the worker ----
 type Reply = { id: number; say?: string; awake?: boolean; done?: string; failed?: string }
@@ -61,7 +63,7 @@ function fire(why: Error) {
   jobs.clear()
   for (const j of all) { window.clearTimeout(j.timer); j.no(why) }
 }
-function send(what: 'start' | 'run' | 'check', code: string, o: RunOptions = {}, limit = 30000): Promise<string> {
+function send(what: 'start' | 'run' | 'check' | 'try', code: string, o: RunOptions = {}, limit = 30000): Promise<string> {
   return new Promise((ok, no) => {
     const id = ++count
     jobs.set(id, { ok, no, say: o.onStatus, limit })
@@ -71,10 +73,10 @@ function send(what: 'start' | 'run' | 'check', code: string, o: RunOptions = {},
 
 // Without a worker (in tests) Python runs right here.
 let here: Promise<Pyodide> | null = null
-async function direct(what: 'run' | 'check', code: string, o: RunOptions): Promise<string> {
+async function direct(what: 'run' | 'check' | 'try', code: string, o: RunOptions): Promise<string> {
   const e = await import('./engine')
   const py = await (here ??= e.boot(''))
-  return what === 'run' ? e.runIn(py, code, o.answers ?? [], o.seed ?? 1, o.onStatus) : e.checkIn(py, code)
+  return what === 'run' ? e.runIn(py, code, o.answers ?? [], o.seed ?? 1, o.onStatus) : what === 'try' ? e.tryIn(py, code) : e.checkIn(py, code)
 }
 const alone = () => typeof Worker === 'undefined'
 
@@ -86,7 +88,7 @@ export async function runPython(code: string, options: RunOptions = {}): Promise
     const raw = JSON.parse(await (alone() ? direct('run', code, options) : send('run', code, options))) as RawTrace
     ready = true
     const { frames, tree } = buildFrames(raw, raw.source)
-    return { frames, tree, images: raw.images, output: raw.output, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null }
+    return { frames, tree, images: raw.images, output: raw.output, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, wrong: raw.error ? raw.wrong ?? [] : [] }
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e)
     return { ...none, broken: text !== STUCK, error: /^(stopped|This program)/.test(text) ? text : LOAD_ERROR }
@@ -96,6 +98,10 @@ export async function runPython(code: string, options: RunOptions = {}): Promise
 // Only asks "is this correct Python?".
 export async function checkPython(code: string): Promise<{ text: string; line: number | null } | null> {
   return JSON.parse(await (alone() ? direct('check', code, {}) : send('check', code)))
+}
+// Does this program work? Answers with the first mistake, or null. Used by the lightning button.
+export async function tryPython(code: string): Promise<Mistake | null> {
+  return JSON.parse(await (alone() ? direct('try', code, {}) : send('try', code, {}, 8000)))
 }
 // Stops a program that has been running for a while. Loading Python is never cut off.
 export const stopPython = () => { if ([...jobs.values()].some((j) => j.since && Date.now() - j.since > 1200)) fire(new Error('stopped')) }

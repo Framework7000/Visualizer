@@ -16,7 +16,8 @@ import { COURSES, courseOf, findLesson } from '../lessons/data'
 import { markWatched, useWatched } from '../lib/lessons'
 import { saveFile } from '../lib/files'
 import { buildShareUrl, loadCode, ModeName, readSharedState, saveCode } from '../lib/prefs'
-import { fixCode, fixLive } from '../lib/fix'
+import { firstValue, fixCode, fixLive, whatChanged } from '../lib/fix'
+import { plain as inWords } from '../lib/plain'
 import { addMinutes } from '../lib/progress'
 import { PY_EXAMPLES } from '../python/examples'
 import Editor, { EditorHandle } from '../viz/Editor'
@@ -35,6 +36,7 @@ interface Shown {
   error: string | null
   errorLine: number | null
   engine: 'learn' | 'python' | 'waiting' // waiting = needs the Python engine; press Run
+  wrong?: number[] // every line that cannot work
   ask?: boolean // stopped at an input()
   unsure?: boolean // the easy engine saw a mistake; real Python has not agreed yet
 }
@@ -105,6 +107,8 @@ export default function VisualiserPage() {
   const [shownRun, setShownRun] = useState<Shown>(() => (mode !== 'python' ? quick(code, mode === 'java') : waiting(code)))
   const [busy, setBusy] = useState<string | null>(null)
   const [toast, setToast] = useState('')
+  const [before, setBefore] = useState<string | null>(null) // the code before the last repair, for Undo
+  const [said, setSaid] = useState('') // what that repair did
   const [naming, setNaming] = useState<string | null>(null)
   const [pane, setPane] = useState<'code' | 'watch'>('code')
   const editor = useRef<EditorHandle>(null)
@@ -140,6 +144,7 @@ export default function VisualiserPage() {
     good.current = []
     setPlain(false)
     setMended(null)
+    setBefore(null)
     show(m !== 'python' ? quick(next.code, m === 'java') : waiting(next.code))
   }, [mode, show])
 
@@ -164,7 +169,7 @@ export default function VisualiserPage() {
   useEffect(() => { saveCode(mode, code) }, [mode, code])
   useEffect(() => {
     if (!toast) return
-    const t = window.setTimeout(() => setToast(''), 2400)
+    const t = window.setTimeout(() => setToast(''), 2600)
     return () => window.clearTimeout(t)
   }, [toast])
 
@@ -174,7 +179,7 @@ export default function VisualiserPage() {
     const java = m === 'java' ? runJava(text).translation : null
     const raw = await runPython(java?.python ?? text, o)
     const r = java ? { ...raw, ...point(raw, java), errorLine: raw.errorLine ? java.map[raw.errorLine - 1] || null : null } : raw
-    return { code: text, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python', ask: r.ask !== null, output: raw.output, broken: raw.broken }
+    return { code: text, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python', ask: r.ask !== null, output: raw.output, broken: raw.broken, wrong: java ? [] : raw.wrong.flatMap((w) => w.line ?? []) }
   }, [])
 
   // The easy engine is quick and explains more, but only real Python has the last word.
@@ -184,7 +189,7 @@ export default function VisualiserPage() {
     const real = await inPython(text, m, { seed })
     if (real.broken) return easy.engine === 'learn' ? { ...easy, unsure: false } : real
     if (easy.engine !== 'learn') return real
-    if (easy.error) return real.error && (real.errorLine === easy.errorLine || /^SyntaxError|^IndentationError|^NameError/.test(real.error)) ? { ...easy, unsure: false } : real
+    if (easy.error) return real.error && real.errorLine === easy.errorLine ? { ...easy, unsure: false, wrong: real.wrong } : real
     const same = easy.frames[easy.frames.length - 1]?.output.join('\n').trimEnd() === bare(real.output).trimEnd()
     return same || LUCKY.test(text) ? easy : real
   }, [inPython])
@@ -238,7 +243,7 @@ export default function VisualiserPage() {
     const real = await inPython(code, mode, { seed: seed.current, onStatus: (msg) => { if (job.current === mine) setBusy(msg) } })
     if (job.current !== mine) return
     // For a real mistake, the easy engine often explains it in simpler words.
-    const r = real.error && easy.error && !real.broken && real.errorLine === easy.errorLine && easy.engine === 'learn' ? easy : real
+    const r = real.error && easy.error && !real.broken && real.errorLine === easy.errorLine && easy.engine === 'learn' ? { ...easy, wrong: real.wrong } : real
     setBusy(null)
     setShownRun(r)
     if (!only && r.frames.length > 1) play()
@@ -259,31 +264,49 @@ export default function VisualiserPage() {
     else play(Math.min(at, r.frames.length - 1))
   }, [shownRun.frames.length, code, mode, inPython, plain, playback, play])
 
+  // The lightning button. It works at any time, also while the program runs: that run is stopped first.
   const [mending, setMending] = useState(false)
   async function fixIt() {
     if (mending) return
     const java = mode === 'java'
     const past = [...good.current, ...(original ? [original.code] : [])]
+    const mine = ++job.current
+    setBusy(null)
+    setMending(true)
+    const py = java ? null : import('../python/pyodideRunner')
+    void py?.then((p) => p.stopPython())
     const easyTest = (c: string) => { const r = java ? runJava(c, false, 20000) : run(c, { record: false, maxSteps: 20000 }); return { error: r.error, line: r.errorLine, unsupported: r.unsupported } }
-    let done = mode === 'python' || shownRun.engine === 'python' ? null : fixCode(code, easyTest, past, java)
-    if (!done && !java) {
-      setMending(true)
-      const { checkPython, runPython } = await import('../python/pyodideRunner')
-      done = await fixLive(code, async (c) => {
-        const bad = await checkPython(c)
-        if (bad) return { error: bad.text, line: bad.line }
-        const r = await runPython(c)
-        return { error: r.error, line: r.errorLine }
-      }, past).catch(() => null)
-      setMending(false)
+    let text = code
+    const quickly = mode === 'python' || shownRun.engine === 'python' ? null : fixCode(code, easyTest, past, java)
+    if (quickly) text = quickly.code
+    if (py && (!quickly || !easyWorks(text))) {
+      const { tryPython } = await py
+      const live = await fixLive(text, async (c) => { const bad = await tryPython(c); return { error: bad?.text ?? null, line: bad?.line ?? null } }, past).catch(() => null)
+      if (live) text = live.code
     }
-    if (!done) { setToast(shownRun.errorLine ? `Check line ${shownRun.errorLine}` : 'Check your code'); return }
-    setCodeState(done.code)
-    show(mode !== 'python' ? quick(done.code, java) : waiting(done.code))
-    setMended({ line: done.line, key: Date.now() })
-    const fixed = done.code
-    const best = await settle(fixed, mode, mode !== 'python' ? quick(fixed, java) : waiting(fixed))
-    setShownRun((now) => (now.code === fixed && !best.ask ? best : now))
+    setMending(false)
+    if (job.current !== mine) return
+    if (text === code) { setToast(shownRun.errorLine ? `Line ${shownRun.errorLine} is wrong. Try to write it again.` : 'Check your code'); return }
+    const now = mode !== 'python' ? quick(text, java) : waiting(text)
+    const a = code.split('\n'), first = text.split('\n').findIndex((l, i) => l !== a[i])
+    checked.current = mode + text
+    setCodeState(text)
+    show(now)
+    setMended({ line: Math.max(0, first) + 1, key: Date.now() })
+    setBefore(code)
+    setSaid(whatChanged(code, text))
+    const best = await settle(text, mode, now)
+    setShownRun((was) => (was.code === text && !best.ask ? best : was))
+    if (!best.error && best.code === text && best.frames.length > 1) { setPlain(false); play() }
+  }
+  const easyWorks = (c: string) => { const r = run(c, { record: false, maxSteps: 20000 }); return !r.error && !r.unsupported }
+  const edit = (next: string) => { setCodeState(next); if (before !== null) { setBefore(null); setMended(null) } }
+  function undoFix() {
+    if (before === null) return
+    setCodeState(before)
+    show(mode !== 'python' ? quick(before, mode === 'java') : waiting(before))
+    setMended(null)
+    setBefore(null)
   }
 
   function switchMode(m: ModeName) {
@@ -316,6 +339,14 @@ export default function VisualiserPage() {
   const fresh = shownRun.code === code
   const line = fresh && playback.index > 0 ? frame?.line ?? 0 : 0
   const error = fresh && !shownRun.unsure ? shownRun.error : null
+  const why = (() => {
+    if (!error) return ''
+    const at = code.split('\n')[(shownRun.errorLine ?? 0) - 1] ?? '', name = (/name '(\w+)' is not defined/.exec(error) ?? /variable called "(\w+)"/.exec(error))?.[1]
+    const text = inWords(name ? `NameError: name '${name}' is not defined` : error, at)
+    return /has no value yet/.test(text) ? `${text} Write ${name} = ${firstValue(name!, code)} first.` : text
+  })()
+  const others = error ? (shownRun.wrong ?? []).filter((n) => n !== shownRun.errorLine) : []
+  const wrongLine = shownRun.errorLine ? `Line ${shownRun.errorLine} is wrong` : 'Something is wrong'
   const original = items.find((e) => e.title === title)
   const lesson = mode !== 'python' && course ? COURSES.find((c) => c.id === course)?.lessons.find((l) => l.title === title) : undefined
   const at = items.findIndex((e) => e.title === title)
@@ -361,8 +392,9 @@ export default function VisualiserPage() {
       <div className="cx-window">
       <div className={`cx-body show-${pane}`}>
         <section className="cx-left">
-          <Editor ref={editor} java={mode === 'java'} code={code} onChange={setCodeState} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} mended={mended} />
-          {error && <div className="cx-error" role="status"><b>{shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Oops'}</b><span>{error}</span><Bolt line={shownRun.errorLine} onFix={fixIt} /></div>}
+          <Editor ref={editor} java={mode === 'java'} code={code} onChange={edit} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} wrong={others} mended={mended} />
+          {error && <div className="cx-error" role="alert"><p><b>{wrongLine}</b><span>{why}</span>{others.length > 0 && <small>Also wrong: line {others.join(', ')}</small>}</p><Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label /></div>}
+          {!error && before !== null && mended && <div className="cx-error good" role="status"><p><b>{said}</b></p><button onClick={undoFix}>Undo</button></div>}
           <Blocks java={mode === 'java'} onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
             <button className="cx-run" onClick={runNow} disabled={!!busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{busy ? 'Working…' : 'Run'}</button>
@@ -375,8 +407,8 @@ export default function VisualiserPage() {
         <section className="cx-right">
           <VizPanel plain={plain} java={mode === 'java'} onAnswer={answer}
             frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
-            oops={error ? (shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Tap the bolt') : undefined}
-            empty={error ? <Bolt big line={shownRun.errorLine} onFix={fixIt} /> : <><b className="cx-press">Press <em>Run</em></b></>}
+            oops={error ? { title: wrongLine, why, bolt: <Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label /> } : undefined}
+            empty={error ? <Bolt big busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} /> : <><b className="cx-press">Press <em>Run</em></b></>}
           />
         </section>
       </div>

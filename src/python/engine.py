@@ -784,6 +784,60 @@ class Ready(ast.NodeTransformer):
         return node
 
 
+# ---- Words the program uses but never makes ---------------------------------------
+def unknown(tree):
+    """[(line, name, how)] for names with no value anywhere. how: call, dot or value."""
+    made, used, how = set(), [], {}
+    more = {id(n.target) for n in ast.walk(tree) if isinstance(n, ast.AugAssign)}  # score -= 1 needs a score first
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+            how[id(n.func)] = 'call'
+        elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
+            how[id(n.value)] = 'dot'
+        if isinstance(n, ast.Name):
+            if isinstance(n.ctx, ast.Load) or id(n) in more:
+                used.append(n)
+            else:
+                made.add(n.id)
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            made.add(n.name)
+        elif isinstance(n, ast.arg):
+            made.add(n.arg)
+        elif isinstance(n, ast.alias):
+            if n.name == '*':
+                return []  # names can come from anywhere
+            made.add((n.asname or n.name).split('.')[0])
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            made.add(n.name)
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            made.update(n.names)
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+            made.add(n.name)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            made.add(n.rest)
+        elif type(n).__name__ in ('TypeVar', 'ParamSpec', 'TypeVarTuple'):
+            made.add(n.name)
+    known = made | set(dir(builtins)) | {'__name__', '__file__', '__doc__', 'exit', 'quit', 'input', '_gn_almost_all'}
+    return [(n.lineno % INNER, n.id, how.get(id(n), 'value')) for n in used if n.id not in known]
+
+
+DRAWING = set(turtle_module.__dict__['__all__'])
+
+
+def wrong_lines(src):
+    """Every line that cannot work, found without running the program."""
+    e = compiles(src)
+    if e is not None:
+        return [explain(e)]
+    out, seen = [], set()
+    for line, name, how in sorted(unknown(ast.parse(src))):
+        if (how == 'call' and name in DRAWING) or name in seen:
+            continue  # one missing name is one mistake, however often it is used
+        seen.add(name)
+        out.append({'text': "NameError: name '%s' is not defined" % name, 'line': line})
+    return out
+
+
 WINDOWS = {'cv2': 'OpenCV needs a camera and a desktop window', 'selenium': 'Selenium drives a browser from outside', 'pyautogui': 'pyautogui moves the real mouse', 'serial': 'This talks to a real board over USB',
            'RPi': 'This needs a real Raspberry Pi', 'speech_recognition': 'This needs a microphone', 'pyttsx3': 'This needs the computer voice'}
 
@@ -920,6 +974,10 @@ def run(src, answers, seed, limit=9.0, most=2500):
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             tree = ast.parse(src, FILE)
+            words = {name for _, name, how in unknown(tree) if how == 'call' and name in DRAWING}
+            if words:  # forward(50) works without an import, and the turtle looks up like in the easy mode
+                turtle_module.setheading(90)
+                g.update({name: getattr(turtle_module, name) for name in words})
             ready = Ready()
             tree = ast.fix_missing_locations(ready.visit(tree))
             starts = ready.start
@@ -975,7 +1033,12 @@ def run(src, answers, seed, limit=9.0, most=2500):
     pictures = figures() if Now.asked is None else []
     return json.dumps({'events': events, 'tree': nodes, 'output': buf.getvalue(), 'error': error, 'ask': Now.asked,
                        'truncated': Now.full, 'still': still, 'lines': Draw.lines, 'fills': Draw.fills, 'words': Draw.words,
-                       'heaps': Heap.all, 'images': pictures, 'source': src})
+                       'heaps': Heap.all, 'images': pictures, 'source': src, 'wrong': wrong_lines(src)})
+
+
+def attempt(src):
+    """Does this program work? Quick, without the steps. Questions get the answer 5."""
+    return json.dumps(json.loads(run(src, ['5'] * 40, 1, 1.6, 1))['error'])
 
 
 def chart_look():
@@ -1028,8 +1091,8 @@ def figures():
 def check(src):
     """Is this correct Python? Says nothing about what it does."""
     src = tidy(src)
-    e = compiles(src)
-    return json.dumps(None if e is None else explain(e))
+    wrong = wrong_lines(src)
+    return json.dumps(wrong[0] if wrong else None)
 
 
 def needs(src):
