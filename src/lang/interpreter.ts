@@ -5,7 +5,7 @@
 // hands that program to the full Python engine instead.
 
 import { DefStmt, Expr, parse, ParseError, parseExpression, Stmt, Target } from './parser'
-import { Access, AccessKind, DictValue, Frame, isDict, RunResult, StepKind, TreeNode, TurtleLine, Value } from './types'
+import { Access, AccessKind, DictValue, Frame, isDict, isObj, RunResult, StepKind, TreeNode, TurtleLine, Value } from './types'
 
 class RuntimeError extends Error {
   line: number
@@ -45,6 +45,13 @@ const MAX_ITEMS = 100000
 // is a decimal are remembered here; single values use Interpreter.decimal.
 const decimalBoxes = new WeakSet<object>()
 const tuples = new WeakSet<object>()
+const sets = new WeakSet<object>() // sets shown by the full Python engine
+export const kindOf = (v: Value) => (typeof v !== 'object' || v === null ? '' : tuples.has(v) ? 'tuple' : sets.has(v) ? 'set' : '')
+export function markAs(v: Value[], kind: string): Value[] {
+  if (kind === 'tuple') tuples.add(v)
+  if (kind === 'set') sets.add(v)
+  return v
+}
 function tuple(items: Value[]): Value[] {
   tuples.add(items)
   return items
@@ -612,6 +619,8 @@ class Interpreter {
     const a = this.num(l)
     const b = this.num(r)
     if (b === 0 && (op === '/' || op === '//' || op === '%')) this.fail('You cannot divide by zero.')
+    // Python counts exactly, however big; here that stops at 9 quadrillion.
+    if (!this.java && '+-**'.includes(op) && Number.isInteger(a) && Number.isInteger(b) && Math.abs(op === '+' ? a + b : op === '-' ? a - b : op === '*' ? a * b : a ** b) > Number.MAX_SAFE_INTEGER) this.unsupported('A number this big')
     switch (op) {
       case '+':
         return a + b
@@ -1307,13 +1316,14 @@ function dictGet(d: DictValue, key: Value): Value | undefined {
 
 function truthy(v: Value): boolean {
   if (Array.isArray(v)) return v.length > 0
+  if (isObj(v)) return true
   if (v !== null && typeof v === 'object') return v.entries.length > 0
   return Boolean(v)
 }
 
 function same(a: Value, b: Value): boolean {
   if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => same(x, b[i]))
-  if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b)) {
+  if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a) && !Array.isArray(b) && !isObj(a) && !isObj(b)) {
     return a.keys!.length === b.keys!.length && a.keys!.every((k, i) => {
       const other = dictGet(b, k)
       return other !== undefined && same(a.entries[i][1], other)
@@ -1327,6 +1337,7 @@ function same(a: Value, b: Value): boolean {
 export function copyValue(v: Value, depth = 0): Value {
   if (depth > 6) return '…'
   if (Array.isArray(v)) return v.map((x) => copyValue(x, depth + 1))
+  if (isObj(v)) return v
   if (v !== null && typeof v === 'object') return { ...v, entries: v.entries.map(([k, x]) => [k, copyValue(x, depth + 1)]), keys: undefined }
   return v
 }
@@ -1402,7 +1413,8 @@ export function formatValue(v: Value): string {
   if (typeof v === 'number') return formatNumber(v)
   if (typeof v === 'string') return `"${v}"`
   if (typeof v === 'boolean') return v ? shownAs.yes : shownAs.no
-  if (Array.isArray(v)) return tuples.has(v) ? `(${v.map(formatValue).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map(formatValue).join(', ')}]`
+  if (Array.isArray(v)) return tuples.has(v) ? `(${v.map(formatValue).join(', ')}${v.length === 1 ? ',' : ''})` : sets.has(v) ? `{${v.map(formatValue).join(', ')}}` : `[${v.map(formatValue).join(', ')}]`
+  if (isObj(v)) return v.text
   return `{${v.entries.map(([k, x]) => `${k}: ${formatValue(x)}`).join(', ')}}`
 }
 
@@ -1415,6 +1427,7 @@ function pyRepr(v: Value, isDecimal = false): string {
     return q + v.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').split(q).join('\\' + q) + q
   }
   if (Array.isArray(v)) return tuples.has(v) ? `(${v.map((x) => pyRepr(x, decimalBoxes.has(v))).join(', ')}${v.length === 1 ? ',' : ''})` : `[${v.map((x) => pyRepr(x, decimalBoxes.has(v))).join(', ')}]`
+  if (isObj(v)) return v.text
   if (v !== null && typeof v === 'object') return `{${v.entries.map(([, x], i) => `${pyRepr(v.keys![i])}: ${pyRepr(x, decimalBoxes.has(v))}`).join(', ')}}`
   if (isDecimal && typeof v === 'number' && Number.isInteger(v)) return Math.abs(v) < 1e16 ? `${Object.is(v, -0) ? '-0' : formatNumber(v)}.0` : v.toExponential()
   // Printed decimals show every digit, as in Python; the pictures round them.

@@ -340,6 +340,7 @@ class Parser {
     for (const part of splitCommas(t.slice(3, colon - 1))) {
       if (part.length === 0) continue
       if (part[0].type !== 'name' || (part.length > 1 && part[1].value !== '=')) throw unsupported('This kind of function input', line.lineNo)
+      if (part.length > 2 && /^(lbracket|lbrace|name)$/.test(part[2].type)) throw unsupported('This kind of function input', line.lineNo)
       params.push({ name: part[0].value, fallback: part.length > 1 ? new ExprParser(part.slice(2), line.lineNo).parseFull() : null })
     }
     const scope = { locals: new Set(params.map((p) => p.name)), globals: new Set<string>() }

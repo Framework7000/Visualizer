@@ -1,0 +1,1047 @@
+# Runs a learner's program in real Python and writes down what every line did.
+# The page turns these notes into the animation (see buildFrames.ts).
+import os, sys, io, ast, re, json, math, types, time, random, contextlib, traceback, builtins, shutil
+os.environ.setdefault('MPLBACKEND', 'AGG')
+import warnings
+
+FILE = '<your_code>'
+INNER = 1000000  # added to the line number of "if x: this part", so it can be told apart
+
+
+class Stop(BaseException):
+    """The program was still going after a long time."""
+
+
+class Ask(BaseException):
+    """The program needs an answer from the learner."""
+
+
+ALMOST_ALL = (Exception, SystemExit, KeyboardInterrupt, GeneratorExit)
+
+
+class Now:
+    """Everything about the program that is running."""
+    answers = []
+    asked = None
+    slept = 0.0
+    started = 0.0
+    full = False
+    whole = []  # names holding a decimal like 87.0
+
+
+# ---- input() ----------------------------------------------------------------
+def gn_input(prompt=''):
+    prompt = str(prompt)
+    if Now.asked is not None or not Now.answers:
+        Now.asked = prompt
+        sys.stdout.write(prompt)
+        raise Ask()
+    answer = Now.answers.pop(0)
+    sys.stdout.write(prompt + answer + '\n')
+    return answer
+
+
+class Keyboard(io.TextIOBase):
+    def readable(self):
+        return True
+
+    def readline(self, *_):
+        return gn_input() + '\n'
+
+    def read(self, *_):
+        return self.readline()
+
+    def __iter__(self):
+        while True:
+            line = self.readline()
+            if line == '\n':
+                return
+            yield line
+
+
+# ---- A clock that never makes anybody wait ----------------------------------
+_real = {n: getattr(time, n) for n in ('time', 'perf_counter', 'monotonic', 'time_ns')}
+
+
+def gn_sleep(seconds=0):
+    Now.slept += max(0, float(seconds))
+    if Now.full and _real['monotonic']() - Now.started > 3:
+        raise Stop()
+
+
+time.sleep = gn_sleep
+time.time = lambda: _real['time']() + Now.slept
+time.perf_counter = lambda: _real['perf_counter']() + Now.slept
+time.monotonic = lambda: _real['monotonic']() + Now.slept
+time.time_ns = lambda: _real['time_ns']() + int(Now.slept * 1e9)
+
+
+# ---- The same luck every time a program starts again after an answer --------
+class Luck:
+    dice = random.Random(1)
+
+
+def gn_urandom(n):
+    return Luck.dice.randbytes(n)
+
+
+os.urandom = gn_urandom
+random._urandom = gn_urandom
+
+
+# ---- Threads and helpers that need more than one worker -----------------------
+def one_worker():
+    import threading
+
+    def start(self):
+        self._started.set()
+        try:
+            self.run()
+        finally:
+            self._gn_done = True
+            with contextlib.suppress(Exception):
+                self._is_stopped = True
+
+    threading.Thread.start = start
+    threading.Thread.join = lambda self, timeout=None: None
+    threading.Thread.is_alive = lambda self: False
+    threading.Thread._delete = lambda self: None
+
+    class Timer(threading.Thread):
+        def __init__(self, interval, function, args=None, kwargs=None):
+            super().__init__()
+            self.interval, self.function, self.args, self.kwargs = interval, function, args or [], kwargs or {}
+
+        def run(self):
+            gn_sleep(self.interval)
+            if not getattr(self, 'cancelled', False):
+                self.function(*self.args, **self.kwargs)
+
+        def cancel(self):
+            self.cancelled = True
+
+    threading.Timer = Timer
+
+    import concurrent.futures as cf
+
+    class Pool(cf.Executor):
+        def __init__(self, *a, **k):
+            pass
+
+        def submit(self, fn, /, *a, **k):
+            f = cf.Future()
+            try:
+                f.set_result(fn(*a, **k))
+            except Exception as e:
+                f.set_exception(e)
+            return f
+
+        def map(self, fn, *its, timeout=None, chunksize=1):
+            return iter([fn(*x) for x in zip(*its)])
+
+    import concurrent.futures.thread as cft
+    cft.ThreadPoolExecutor = Pool
+    cf.__dict__['ThreadPoolExecutor'] = cf.__dict__['ProcessPoolExecutor'] = Pool
+
+    mp = types.ModuleType('multiprocessing')
+
+    class Process(threading.Thread):
+        exitcode = 0
+        pid = 1
+
+    class MPool:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return None
+
+        def map(self, fn, it, *a):
+            return [fn(x) for x in it]
+
+        imap = imap_unordered = map
+
+        def starmap(self, fn, it, *a):
+            return [fn(*x) for x in it]
+
+        def apply(self, fn, args=(), kwds={}):
+            return fn(*args, **kwds)
+
+        def close(self):
+            pass
+
+        join = terminate = close
+
+    import queue
+    mp.Process, mp.Pool, mp.Queue, mp.Lock = Process, MPool, queue.Queue, threading.Lock
+    mp.cpu_count = lambda: 4
+    mp.current_process = threading.current_thread
+    mp.freeze_support = lambda: None
+    mp.set_start_method = lambda *a, **k: None
+    sys.modules['multiprocessing'] = mp
+
+
+def own_loop():
+    """asyncio with a clock that jumps ahead, so nothing really waits."""
+    import asyncio
+    from asyncio import base_events, events
+
+    class Selector:
+        def __init__(self, loop):
+            self.loop = loop
+
+        def select(self, timeout=None):
+            if timeout:
+                self.loop.now += timeout
+                gn_sleep(timeout)
+            elif timeout is None:
+                raise RuntimeError('This program waits for something that never happens.')
+            return []
+
+        def close(self):
+            pass
+
+    class Loop(base_events.BaseEventLoop):
+        def __init__(self):
+            super().__init__()
+            self.now = 0.0
+            self._selector = Selector(self)
+
+        def time(self):
+            return self.now
+
+        def _process_events(self, _):
+            pass
+
+        def _write_to_self(self):
+            pass
+
+        def run_in_executor(self, executor, func, *args):
+            f = self.create_future()
+            try:
+                f.set_result(func(*args))
+            except Exception as e:
+                f.set_exception(e)
+            return f
+
+    class Policy(events.BaseDefaultEventLoopPolicy):
+        _loop_factory = Loop
+
+    return Policy()
+
+
+# ---- A turtle that draws on the page (the real one needs a desktop window) ----
+class Draw:
+    lines, fills, words, state, paper = [], [], [], None, None
+    size = (400, 400)
+    timers = []
+
+    @classmethod
+    def reset(cls):
+        cls.lines, cls.fills, cls.words, cls.state, cls.paper, cls.timers = [], [], [], None, None, []
+
+
+def color_of(c):
+    if len(c) == 1:
+        c = c[0]
+    if isinstance(c, str) or c is None:
+        return c
+    top = 1.0 if all(x <= 1 for x in c) else 255
+    return 'rgb(%d,%d,%d)' % tuple(int(255 * x / top) for x in c[:3])
+
+
+class Turtle:
+    def __init__(self, *a, **k):
+        self._x = self._y = self._a = 0.0
+        self._pen, self._hide, self._w = True, False, 3
+        self._c = self._f = '#22d3ee'
+        self._poly = None
+        self._mark()
+
+    def __repr__(self):
+        return 'turtle at (%d, %d)' % (self._x, self._y)
+
+    def _mark(self):
+        Draw.state = [round(self._x, 2), round(self._y, 2), self._a, self._pen, self._c, self._w, self._hide]
+
+    def goto(self, x, y=None):
+        if y is None:
+            x, y = x
+        if self._pen and len(Draw.lines) < 6000:
+            Draw.lines.append([round(self._x, 2), round(self._y, 2), round(x, 2), round(y, 2), self._c, self._w])
+        self._x, self._y = x, y
+        if self._poly is not None:
+            self._poly.append([round(x, 2), round(y, 2)])
+        self._mark()
+
+    def teleport(self, x=None, y=None, fill_gap=False):
+        self._x, self._y = self._x if x is None else x, self._y if y is None else y
+        self._mark()
+
+    def forward(self, d):
+        r = math.radians(self._a)
+        self.goto(self._x + d * math.cos(r), self._y + d * math.sin(r))
+
+    def backward(self, d):
+        self.forward(-d)
+
+    def left(self, a):
+        self._a += a
+        self._mark()
+
+    def right(self, a):
+        self.left(-a)
+
+    def setheading(self, a):
+        self._a = a
+        self._mark()
+
+    def home(self):
+        self.goto(0, 0)
+        self.setheading(0)
+
+    def setx(self, x):
+        self.goto(x, self._y)
+
+    def sety(self, y):
+        self.goto(self._x, y)
+
+    def circle(self, radius, extent=360, steps=None):
+        n = steps or max(3, int(abs(extent) / 10))
+        turn = extent / n * (1 if radius >= 0 else -1)
+        step = 2 * abs(radius) * math.sin(math.radians(abs(extent) / n / 2))
+        self._a += turn / 2
+        for _ in range(n):
+            self.forward(step)
+            self._a += turn
+        self._a -= turn / 2
+        self._mark()
+
+    def dot(self, size=None, *color):
+        r = (size or max(self._w + 4, self._w * 2)) / 2
+        pts = [[round(self._x + r * math.cos(t * math.pi / 10), 2), round(self._y + r * math.sin(t * math.pi / 10), 2)] for t in range(20)]
+        Draw.fills.append({'points': pts, 'color': color_of(color) if color else self._c})
+        self._mark()
+
+    def stamp(self):
+        a = math.radians(self._a)
+        pts = [[round(self._x + r * math.cos(a + t), 2), round(self._y + r * math.sin(a + t), 2)] for r, t in ((10, 0), (8, 2.5), (8, -2.5))]
+        Draw.fills.append({'points': pts, 'color': self._f})
+        self._mark()
+        return len(Draw.fills)
+
+    def write(self, arg='', move=False, align='left', font=('Arial', 8, 'normal')):
+        size = next((f for f in font if isinstance(f, (int, float))), 8) if isinstance(font, (tuple, list)) else 8
+        Draw.words.append([round(self._x, 2), round(self._y, 2), str(arg)[:200], self._c, size, align])
+        self._mark()
+
+    def penup(self):
+        self._pen = False
+        self._mark()
+
+    def pendown(self):
+        self._pen = True
+        self._mark()
+
+    def isdown(self):
+        return self._pen
+
+    def pensize(self, w=None):
+        if w is None:
+            return self._w
+        self._w = max(1, min(40, w))
+        self._mark()
+
+    def pencolor(self, *c):
+        if not c:
+            return self._c
+        self._c = color_of(c)
+        self._mark()
+
+    def fillcolor(self, *c):
+        if not c:
+            return self._f
+        self._f = color_of(c)
+
+    def color(self, *c):
+        if not c:
+            return self._c, self._f
+        if len(c) == 2:
+            self._c, self._f = color_of(c[:1]), color_of(c[1:])
+        else:
+            self._c = self._f = color_of(c)
+        self._mark()
+
+    def begin_fill(self):
+        self._poly = [[self._x, self._y]]
+
+    def end_fill(self):
+        if self._poly and len(self._poly) > 2:
+            Draw.fills.append({'points': self._poly, 'color': self._f})
+        self._poly = None
+        self._mark()
+
+    def filling(self):
+        return self._poly is not None
+
+    def hideturtle(self):
+        self._hide = True
+        self._mark()
+
+    def showturtle(self):
+        self._hide = False
+        self._mark()
+
+    def isvisible(self):
+        return not self._hide
+
+    def clear(self):
+        Draw.lines.append(None)
+        Draw.fills.append(None)
+        Draw.words.append(None)
+        self._mark()
+
+    def reset(self):
+        self.clear()
+        self.__init__()
+
+    def position(self):
+        return (self._x, self._y)
+
+    def xcor(self):
+        return self._x
+
+    def ycor(self):
+        return self._y
+
+    def heading(self):
+        return self._a % 360
+
+    def distance(self, x, y=None):
+        if isinstance(x, Turtle):
+            x, y = x._x, x._y
+        elif y is None:
+            x, y = x
+        return math.hypot(x - self._x, y - self._y)
+
+    def towards(self, x, y=None):
+        if isinstance(x, Turtle):
+            x, y = x._x, x._y
+        elif y is None:
+            x, y = x
+        return math.degrees(math.atan2(y - self._y, x - self._x)) % 360
+
+    def clone(self):
+        t = Turtle()
+        t.__dict__.update(self.__dict__)
+        return t
+
+    def getscreen(self):
+        return Screen()
+
+    fd, bk, back, lt, rt, seth = forward, backward, backward, left, right, setheading
+    pu = up = penup
+    pd = down = pendown
+    width, ht, st, pos = pensize, hideturtle, showturtle, position
+    setpos = setposition = goto
+
+    def __getattr__(self, name):  # speed(), shape() and other window-only commands
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return lambda *a, **k: None
+
+
+class Screen:
+    def bgcolor(self, *c):
+        if not c:
+            return Draw.paper or 'white'
+        Draw.paper = color_of(c)
+        if Draw.state is None:
+            Draw.state = [0, 0, 0, True, '#22d3ee', 3, True]
+
+    def textinput(self, title='', prompt=''):
+        return gn_input(str(prompt or title) + ' ')
+
+    def numinput(self, title='', prompt='', default=None, minval=None, maxval=None):
+        try:
+            return float(gn_input(str(prompt or title) + ' '))
+        except ValueError:
+            return default
+
+    def ontimer(self, fun, t=0):
+        Draw.timers.append((t, fun))
+
+    def mainloop(self, *a):
+        for _ in range(400):
+            if not Draw.timers or Now.full:
+                break
+            t, fun = Draw.timers.pop(0)
+            gn_sleep(t / 1000)
+            fun()
+
+    done = exitonclick = mainloop
+
+    def window_width(self):
+        return Draw.size[0]
+
+    def window_height(self):
+        return Draw.size[1]
+
+    def setup(self, width=400, height=400, *a, **k):
+        Draw.size = (width if width > 1 else 400, height if height > 1 else 400)
+
+    def screensize(self, *a, **k):
+        return Draw.size
+
+    def turtles(self):
+        return []
+
+    def __getattr__(self, name):
+        if name.startswith('_'):
+            raise AttributeError(name)
+        return lambda *a, **k: None
+
+
+class TurtleModule(types.ModuleType):
+    def __getattr__(self, name):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        if name in ('Screen', 'getscreen', '_Screen', 'TurtleScreen'):
+            return Screen
+        if name in ('Turtle', 'RawTurtle', 'Pen', 'RawPen'):
+            return Turtle
+        if name == 'Vec2D':
+            return lambda x, y: (x, y)
+        if name in ('Terminator', 'TurtleGraphicsError'):
+            return Exception
+        if hasattr(Screen, name):
+            return getattr(Screen(), name)
+        if self.__dict__.get('_one') is None:
+            self.__dict__['_one'] = Turtle()
+        return getattr(self.__dict__['_one'], name)
+
+
+turtle_module = TurtleModule('turtle')
+turtle_module.__dict__['_one'] = None
+turtle_module.__dict__['__all__'] = [n for n in dir(Turtle) if not n.startswith('_')] + [n for n in dir(Screen) if not n.startswith('_') and not hasattr(Turtle, n)] + [
+    'Turtle', 'Screen', 'speed', 'shape', 'shapesize', 'tracer', 'update', 'title', 'colormode', 'delay', 'listen', 'onkey', 'onkeypress', 'onclick', 'onscreenclick', 'bye', 'register_shape', 'addshape', 'undo']
+sys.modules['turtle'] = turtle_module
+
+
+# ---- Turning values into something the page can draw --------------------------
+class Heap:
+    """Objects made from the learner's own classes, and which ones they point to."""
+    now = {}
+    all = []
+    last = None
+
+    @classmethod
+    def save(cls):
+        if not any(isinstance(x, dict) and x.get('ref') for o in cls.now.values() for _, x in o['entries']):
+            return -1
+        s = json.dumps(cls.now)
+        if s != cls.last:
+            cls.all.append(cls.now)
+            cls.last = s
+        return len(cls.all) - 1
+
+
+def mine(v):
+    return type(v).__module__ == '__main__' and hasattr(v, '__dict__') and not isinstance(v, (Turtle, type, BaseException))
+
+
+def thing(v, text=None):
+    return {'__kind__': 'obj', 'typeName': type(v).__name__, 'text': (repr(v) if text is None else text)[:600]}
+
+
+def describe(v):
+    """The fields of one of the learner's own objects."""
+    slots = [s for c in type(v).__mro__ for s in ([c.__dict__['__slots__']] if isinstance(c.__dict__.get('__slots__'), str) else c.__dict__.get('__slots__', ())) if hasattr(v, s)] if hasattr(type(v), '__slots__') else []
+    fields = {**{s: getattr(v, s) for s in slots if s != '__dict__'}, **getattr(v, '__dict__', {})}
+    return list(fields.items())[:20]
+
+
+def snap(v, depth=0):
+    try:
+        if v is None or isinstance(v, bool):
+            return v
+        t = type(v)
+        if t is int:
+            return v if abs(v) < 2 ** 53 else {'__kind__': 'obj', 'typeName': 'int', 'text': str(v)[:600] if abs(v) < 10 ** 4000 else 'a number with thousands of digits'}
+        if t is float:
+            return v if math.isfinite(v) else thing(v)
+        if isinstance(v, str) and t.__module__ != '__main__':
+            if '\n' in v and depth == 0:
+                return v if len(v) <= 6000 else v[:6000] + '…'
+            return str(v) if len(v) <= 160 else v[:160] + '…'
+        if depth > 3:
+            return '…'
+        name = t.__name__
+        if isinstance(v, (list, set, frozenset, tuple)) or name == 'deque':
+            if isinstance(v, tuple) and hasattr(v, '_fields'):
+                return {'__kind__': 'dict', 'typeName': name, 'entries': [[k, snap(x, depth + 1)] for k, x in zip(v._fields, v)]}
+            items = list(v)
+            if isinstance(v, (set, frozenset)):
+                with contextlib.suppress(Exception):
+                    items.sort()
+            cells = [snap(x, depth + 1) for x in items[:60]]
+            return cells if isinstance(v, list) else {'__seq__': 'set' if isinstance(v, (set, frozenset)) else 'tuple' if isinstance(v, tuple) else name, 'v': cells}
+        if isinstance(v, dict):
+            d = {'__kind__': 'dict', 'entries': [[k if isinstance(k, str) else repr(k), snap(x, depth + 1)] for k, x in list(v.items())[:30]]}
+            if name not in ('dict', 'defaultdict', 'OrderedDict'):
+                d['typeName'] = name
+            return d
+        if mine(v):
+            if depth > 0 and any(mine(x) for _, x in describe(v)):
+                keep(v)
+            return {'__kind__': 'dict', 'typeName': name, 'id': id(v), 'entries': [[str(k), snap(x, depth + 1)] for k, x in describe(v)]}
+        if hasattr(v, 'dtype') and hasattr(v, 'shape'):
+            return numbers(v, name, depth)
+        if isinstance(v, (int, float)) and t.__module__ != '__main__':
+            return snap(v.item() if hasattr(v, 'item') else float(v) if isinstance(v, float) else int(v))
+        return thing(v)
+    except Exception:
+        return {'__kind__': 'obj', 'typeName': type(v).__name__, 'text': type(v).__name__}
+
+
+def numbers(v, name, depth):
+    if name == 'Series':
+        return {'__kind__': 'dict', 'typeName': 'Series', 'entries': [[str(k), snap(plain(x), depth + 1)] for k, x in list(v.items())[:14]]}
+    if v.shape == ():
+        return snap(v.item())
+    if len(v.shape) == 1 and v.shape[0] <= 60:
+        return [snap(x) for x in v.tolist()]
+    if len(v.shape) == 2 and v.shape[0] <= 24 and v.shape[1] <= 14:
+        return [[snap(x) for x in r] for r in v.tolist()]
+    return {'__kind__': 'obj', 'typeName': name, 'text': ' × '.join(map(str, v.shape)) + ' ' + str(v.dtype)}
+
+
+def plain(x):
+    return x.item() if hasattr(x, 'item') and getattr(x, 'shape', ()) == () else x if x is None or isinstance(x, (str, int, float, bool)) else str(x)
+
+
+def table(v):
+    rows = v.head(8)
+    return {'__kind__': 'obj', 'typeName': 'table', 'text': '%d rows × %d columns' % v.shape,
+            'table': {'cols': [str(c) for c in list(v.columns)[:8]], 'rows': [[str(i)] + [cell(x) for x in r] for i, r in zip(rows.index, rows.iloc[:, :8].values.tolist())], 'more': max(0, v.shape[0] - 8)}}
+
+
+def cell(x):
+    return ('%.4g' % x if abs(x) < 1e6 else '%.0f' % x) if isinstance(x, float) else str(x)[:18]
+
+
+def keep(v):
+    """Follow links from object to object: linked lists, trees, graphs, friends."""
+    todo = [v]
+    while todo and len(Heap.now) < 48:
+        o = todo.pop(0)
+        if id(o) in Heap.now:
+            continue
+        row = Heap.now[id(o)] = {'typeName': type(o).__name__, 'entries': []}
+        for k, x in describe(o):
+            if mine(x):
+                row['entries'].append([k, {'ref': id(x), 'typeName': type(x).__name__}])
+                todo.append(x)
+            elif isinstance(x, (list, tuple)) and x and all(mine(y) for y in x):
+                for i, y in enumerate(x[:12]):
+                    row['entries'].append(['%s[%d]' % (k, i), {'ref': id(y), 'typeName': type(y).__name__}])
+                    todo.append(y)
+            else:
+                row['entries'].append([k, snap(x, 2)])
+
+
+HIDE = (type, types.ModuleType, types.FunctionType, types.BuiltinFunctionType, types.MethodType, Turtle, Screen, io.IOBase)
+
+
+def variables(scope, d):
+    for k, v in list(scope.items()):
+        if k in d or k.startswith('_') or isinstance(v, HIDE):
+            continue
+        if callable(v) and not mine(v):
+            continue
+        t = type(v)
+        if t.__module__.startswith('typing') or t.__name__ in ('_Feature', '_SpecialForm'):
+            continue
+        if len(d) >= 24:
+            break
+        if mine(v):
+            keep(v)
+            d[k] = {'__kind__': 'dict', 'typeName': t.__name__, 'id': id(v), 'entries': [[str(a), snap(x, 1)] for a, x in describe(v)]}
+        elif t.__name__ == 'DataFrame' and hasattr(v, 'iloc'):
+            try:
+                d[k] = table(v)
+            except Exception:
+                d[k] = thing(v)
+        else:
+            d[k] = snap(v)
+            if t is float and v == v and abs(v) < 1e15 and v == int(v):
+                Now.whole.append(k)
+    return d
+
+
+def arg_text(v):
+    s = type(v).__name__ if mine(v) else repr(v)
+    return s if len(s) <= 12 else s[:11] + '…'
+
+
+# ---- Getting pasted code ready -------------------------------------------------
+def tidy(src):
+    """Copes with code copied from web pages, notebooks and lessons. Keeps every line where it was."""
+    src = src.replace('\r\n', '\n').replace('\r', '\n').replace('\ufeff', '')
+    first = compiles(src)
+    if first is None:
+        return src
+    for step in (web, notebook, prompts, tabs, old_print):
+        nxt = step(src)
+        if nxt != src:
+            if compiles(nxt) is None:
+                return nxt
+            src2 = nxt
+            # keep the change only if it moved the mistake further down
+            a, b = compiles(src), compiles(src2)
+            if (b.lineno or 0) > (a.lineno or 0):
+                src = src2
+    return src
+
+
+def compiles(src):
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            compile(src, FILE, 'exec')
+        return None
+    except SyntaxError as e:
+        return e
+    except Exception as e:
+        x = SyntaxError(str(e))
+        x.lineno = 1
+        return x
+
+
+def web(s):
+    for a, b in (('\u00a0', ' '), ('\u200b', ''), ('\u2003', ' '), ('\u2009', ' '), ('“', '"'), ('”', '"'), ('‘', "'"), ('’', "'"), ('−', '-'), ('–', '-')):
+        s = s.replace(a, b)
+    return s
+
+
+def notebook(s):
+    return '\n'.join('' if re.match(r'\s*(```|~~~|[!%]\w|pip3? install |python3? -m )', x) else x for x in s.split('\n'))
+
+
+def prompts(s):
+    lines = s.split('\n')
+    if not any(x.startswith('>>>') for x in lines):
+        return s
+    return '\n'.join(x[4:] if x.startswith(('>>> ', '... ')) else '' for x in lines)
+
+
+def tabs(s):
+    lines = [x.expandtabs(4) for x in s.split('\n')]
+    pads = [len(x) - len(x.lstrip()) for x in lines if x.strip()]
+    if pads and min(pads):
+        lines = [x[min(pads):] for x in lines]
+    return '\n'.join(lines)
+
+
+def old_print(s):
+    s = re.sub(r'^(\s*(?:.*?:\s+)?)print\s+(?!\(|=)(.+?)(\s*#.*)?$', lambda m: '%sprint(%s)' % (m[1], m[2]) if not m[2].endswith(',') else "%sprint(%s end=' ')" % (m[1], m[2]), s, flags=re.M)
+    return s.replace('raw_input(', 'input(').replace('xrange(', 'range(')
+
+
+def inline(node):
+    for x in node.body:
+        if x.lineno == node.lineno:
+            ast.increment_lineno(x, INNER)
+
+
+class Ready(ast.NodeTransformer):
+    """Small changes before running: "except:" must not catch our own signals."""
+    def __init__(self):
+        self.start = {}  # line -> first line of the same statement
+
+    def visit_ExceptHandler(self, node):
+        self.generic_visit(node)
+        if node.type is None or (isinstance(node.type, ast.Name) and node.type.id == 'BaseException'):
+            node.type = ast.copy_location(ast.Name('_gn_almost_all', ast.Load()), node.type or node)
+        inline(node)
+        return node
+
+    def generic_visit(self, node):
+        super().generic_visit(node)
+        if isinstance(node, ast.stmt):
+            body = getattr(node, 'body', None)
+            if isinstance(body, list) and body:
+                inline(node)
+                last = max(node.lineno, body[0].lineno - 1) if body[0].lineno < INNER else node.lineno
+            else:
+                last = node.end_lineno or node.lineno
+            if last < node.lineno + 200 and not isinstance(node, (ast.Try, ast.Match)):
+                for n in range(node.lineno, last + 1):
+                    self.start.setdefault(n, node.lineno)
+        return node
+
+
+WINDOWS = {'cv2': 'OpenCV needs a camera and a desktop window', 'selenium': 'Selenium drives a browser from outside', 'pyautogui': 'pyautogui moves the real mouse', 'serial': 'This talks to a real board over USB',
+           'RPi': 'This needs a real Raspberry Pi', 'speech_recognition': 'This needs a microphone', 'pyttsx3': 'This needs the computer voice'}
+
+
+# ---- Running -----------------------------------------------------------------------
+def run(src, answers, seed, limit=9.0, most=2500):
+    events, nodes, active = [], [], []
+    ticks = [0]
+    buf = io.StringIO()
+    src = tidy(src)
+    main = types.ModuleType('__main__')
+    g = main.__dict__
+    g.update({'__file__': 'main.py', '__builtins__': builtins, 'input': gn_input, '_gn_almost_all': ALMOST_ALL, 'exit': sys.exit, 'quit': sys.exit})
+    Draw.reset()
+    Heap.now, Heap.all, Heap.last = {}, [], None
+    turtle_module.__dict__['_one'] = None
+    Now.answers, Now.asked, Now.slept, Now.full = list(answers), None, 0.0, False
+    Now.started = started = _real['monotonic']()
+    clock = _real['monotonic']
+    Luck.dice = random.Random(seed)
+    random.seed(seed)
+    if 'numpy' in sys.modules:
+        with contextlib.suppress(Exception):
+            sys.modules['numpy'].random.seed(seed % (2 ** 32))
+    if 'logging' in sys.modules:
+        root = sys.modules['logging'].getLogger()
+        root.handlers.clear()
+    if re.search(r'matplotlib|seaborn|\.plot|\.hist', src):
+        with contextlib.suppress(Exception):
+            chart_look()
+
+    starts = {}
+    seen = {}  # frame -> last line noted there
+
+    def names(frame):
+        out = []
+        while frame is not None:
+            c = frame.f_code
+            if c.co_filename == FILE and not c.co_name.startswith('<'):
+                out.append(c.co_name)
+            frame = frame.f_back
+        return out[::-1]
+
+    def record(kind, frame, value=None):
+        if len(events) >= most:
+            Now.full = True
+            return
+        Heap.now, Now.whole = {}, []
+        up = []
+        f = frame
+        while f is not None and len(up) < 30:
+            if f.f_code.co_filename == FILE:
+                up.append(f)
+            f = f.f_back
+        for f in reversed(up):  # objects held by the functions that are still waiting
+            for v in list(f.f_locals.values()):
+                if mine(v):
+                    keep(v)
+                elif isinstance(v, (list, tuple)) and v and mine(v[0]):
+                    for x in v[:20]:
+                        if mine(x):
+                            keep(x)
+        d = {} if frame.f_code.co_name == '<module>' else variables(frame.f_locals, {})
+        d = variables(g, d)
+        line = frame.f_lineno or 1
+        events.append({
+            'k': kind, 'line': line % INNER, 'inner': line >= INNER, 'fid': id(frame), 'vars': d,
+            'out': buf.tell(), 'stack': names(frame), 'node': active[-1] if active else -1, 'val': value if kind == 'exc' else snap(value),
+            'heap': Heap.save(), 'slept': round(Now.slept, 3), 'whole': Now.whole,
+            'pen': Draw.state and [len(Draw.lines), len(Draw.fills)] + Draw.state + [len(Draw.words), Draw.paper],
+        })
+
+    def tick():
+        ticks[0] += 1
+        if ticks[0] & 511 == 0:
+            if clock() - started > limit or buf.tell() > 300000:
+                raise Stop()
+
+    def fast(frame, event, arg):
+        if event == 'line':
+            tick()
+        return fast
+
+    def tracer(frame, event, arg):
+        code = frame.f_code
+        if code.co_filename != FILE:
+            return None
+        if Now.full:
+            return fast(frame, event, arg)
+        name = code.co_name
+        if name != '<module>' and (name.startswith('<') or not code.co_flags & 1):
+            return None  # lambdas and class bodies run as one step
+        tick()
+        if event == 'call' and name != '<module>':
+            if len(nodes) < 400:
+                args = code.co_varnames[:code.co_argcount]
+                label = name + '(' + ', '.join(arg_text(frame.f_locals.get(a)) for a in args if a not in ('self', 'cls')) + ')'
+                nodes.append({'id': len(nodes), 'parent': active[-1] if active else -1, 'label': label,
+                              'depth': len(active), 'born': len(events), 'dead': -1})
+                active.append(len(nodes) - 1)
+            else:
+                active.append(-1)
+            record('call', frame)
+        elif event == 'line':
+            line = frame.f_lineno
+            was = seen.get(id(frame))
+            seen[id(frame)] = line
+            # A statement written over several lines is one step.
+            if was is not None and was != line and starts.get(was, was) == starts.get(line, line):
+                return tracer
+            record('line', frame)
+            if events and events[-1]['fid'] == id(frame) and line < INNER:
+                events[-1]['line'] = starts.get(line, line)
+        elif event == 'exception':
+            kind, e, tb = arg
+            if tb is not None and tb.tb_next is None and not issubclass(kind, (Ask, Stop, StopIteration, StopAsyncIteration, GeneratorExit)):
+                record('exc', frame, (kind.__name__ + ': ' + str(e)).strip(': ')[:200])
+        elif event == 'return':
+            record('return', frame, arg)
+            seen.pop(id(frame), None)
+            if name != '<module>' and active:
+                node = active.pop()
+                if node >= 0:
+                    nodes[node]['dead'] = len(events)
+        return tracer
+
+    error, still, loop, policy = None, False, None, None
+    before = {n: sys.modules.get(n) for n in ('__main__',)}
+    old = (sys.stdin, sys.argv, os.getcwd(), sys.getrecursionlimit())
+    folder = '/tmp/run'
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, exist_ok=True)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            tree = ast.parse(src, FILE)
+            ready = Ready()
+            tree = ast.fix_missing_locations(ready.visit(tree))
+            starts = ready.start
+            code = compile(tree, FILE, 'exec')
+        sys.modules['__main__'] = main
+        sys.stdin, sys.argv = Keyboard(), ['main.py']
+        os.chdir(folder)
+        if 'asyncio' in src:
+            import asyncio
+            loop, policy = asyncio._get_running_loop(), asyncio.get_event_loop_policy()
+            asyncio._set_running_loop(None)
+            asyncio.set_event_loop_policy(own_loop())
+        if re.search(r'threading|concurrent|multiprocessing', src):
+            one_worker()
+        if 'getpass' in src:
+            import getpass
+            getpass.getpass = lambda prompt='Password: ', stream=None: gn_input(prompt)
+        os.system = lambda cmd: (sys.stdout.write('\x1b[2J') if re.match(r'\s*(cls|clear)', str(cmd)) else None) and 0
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf), warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            Now.started = started = clock()
+            sys.settrace(tracer)
+            try:
+                exec(code, g)
+            finally:
+                sys.settrace(None)
+    except Stop as e:
+        still = True
+        if not buf.tell() and not Now.slept and Draw.state is None:
+            error = {'text': 'This loop never stops. Check that it has a way to end.', 'line': explain(e)['line']}
+    except Ask:
+        pass
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            buf.write(e.code + '\n')
+    except BaseException as e:
+        error = explain(e)
+        if isinstance(e, ModuleNotFoundError) and (e.name or '').split('.')[0] in WINDOWS:
+            error['text'] = WINDOWS[e.name.split('.')[0]] + ', so it cannot run in a web page.'
+    finally:
+        sys.settrace(None)
+        for n, m in before.items():
+            sys.modules[n] = m
+        sys.stdin, sys.argv = old[0], old[1]
+        os.chdir(old[2])
+        sys.setrecursionlimit(old[3])
+        if policy is not None:
+            asyncio.set_event_loop_policy(policy)
+            asyncio._set_running_loop(loop)
+
+    if Now.asked is not None:
+        error = None
+    pictures = figures() if Now.asked is None else []
+    return json.dumps({'events': events, 'tree': nodes, 'output': buf.getvalue(), 'error': error, 'ask': Now.asked,
+                       'truncated': Now.full, 'still': still, 'lines': Draw.lines, 'fills': Draw.fills, 'words': Draw.words,
+                       'heaps': Heap.all, 'images': pictures, 'source': src})
+
+
+def chart_look():
+    """Light lines and letters, because the page behind the chart is dark."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+    plt.close('all')
+    matplotlib.rcdefaults()
+    ink, thin = '#EDEBFF', '#6F6A99'
+    matplotlib.rcParams.update({
+        'figure.facecolor': 'none', 'axes.facecolor': 'none', 'savefig.facecolor': 'auto', 'text.color': ink, 'axes.labelcolor': ink, 'axes.titlecolor': ink,
+        'xtick.color': ink, 'ytick.color': ink, 'axes.edgecolor': thin, 'grid.color': '#4A4670', 'legend.facecolor': '#1C1830', 'legend.edgecolor': thin, 'patch.edgecolor': '#12101F',
+        'axes.spines.top': False, 'axes.spines.right': False, 'font.size': 12, 'axes.titlesize': 16, 'axes.titleweight': 'bold', 'lines.linewidth': 2.6, 'lines.color': '#38BDF8',
+        'axes.prop_cycle': matplotlib.cycler(color=['#38BDF8', '#FF6AC6', '#FBBF24', '#8B72FF', '#34D399', '#FB923C', '#F87171', '#A3E635']), 'boxplot.boxprops.color': ink, 'boxplot.whiskerprops.color': ink, 'boxplot.capprops.color': ink, 'boxplot.flierprops.markeredgecolor': ink})
+
+
+def explain(e):
+    if isinstance(e, SyntaxError) and (e.filename == FILE or e.filename is None):
+        return {'text': '%s: %s' % (type(e).__name__, e.msg), 'line': (e.lineno or 1) % INNER}
+    line = None
+    for f in traceback.extract_tb(e.__traceback__):
+        if f.filename == FILE:
+            line = f.lineno % INNER
+    text = str(e)
+    if isinstance(e, KeyError):
+        text = 'there is no %s' % text
+    if isinstance(e, RecursionError):
+        text = 'a function keeps calling itself and never stops'
+    return {'text': ('%s: %s' % (type(e).__name__, text)).strip(': '), 'line': line}
+
+
+def figures():
+    out = []
+    if 'matplotlib.pyplot' not in sys.modules:
+        return out
+    import base64
+    plt = sys.modules['matplotlib.pyplot']
+    try:
+        for n in plt.get_fignums()[:12]:
+            fig = plt.figure(n)
+            b = io.BytesIO()
+            fig.savefig(b, format='png', bbox_inches='tight', dpi=130)
+            out.append(base64.b64encode(b.getvalue()).decode())
+        plt.close('all')
+    except Exception:
+        pass
+    return out
+
+
+def check(src):
+    """Is this correct Python? Says nothing about what it does."""
+    src = tidy(src)
+    e = compiles(src)
+    return json.dumps(None if e is None else explain(e))
+
+
+def needs(src):
+    """Names of the libraries a program asks for."""
+    try:
+        tree = ast.parse(tidy(src))
+    except Exception:
+        return json.dumps([])
+    names = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            names.update(a.name.split('.')[0] for a in n.names)
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            names.add(n.module.split('.')[0])
+    return json.dumps(sorted(names - set(sys.stdlib_module_names) - {'turtle'} | (names & {'sqlite3'})))

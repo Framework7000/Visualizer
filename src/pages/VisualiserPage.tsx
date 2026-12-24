@@ -8,6 +8,7 @@ import Bolt from '../components/Bolt'
 import Divider from '../components/Divider'
 import { EXAMPLES } from '../lang/examples'
 import { run } from '../lang/interpreter'
+import { bare } from '../python/terminal'
 import { Frame, TreeNode } from '../lang/types'
 import { CSA } from '../java/lessons'
 import { point, runJava } from '../java/run'
@@ -15,7 +16,7 @@ import { COURSES, courseOf, findLesson } from '../lessons/data'
 import { markWatched, useWatched } from '../lib/lessons'
 import { saveFile } from '../lib/files'
 import { buildShareUrl, loadCode, ModeName, readSharedState, saveCode } from '../lib/prefs'
-import { fixCode } from '../lib/fix'
+import { fixCode, fixLive } from '../lib/fix'
 import { addMinutes } from '../lib/progress'
 import { PY_EXAMPLES } from '../python/examples'
 import Editor, { EditorHandle } from '../viz/Editor'
@@ -34,6 +35,8 @@ interface Shown {
   error: string | null
   errorLine: number | null
   engine: 'learn' | 'python' | 'waiting' // waiting = needs the Python engine; press Run
+  ask?: boolean // stopped at an input()
+  unsure?: boolean // the easy engine saw a mistake; real Python has not agreed yet
 }
 
 const MODES: Choice[] = [
@@ -77,6 +80,10 @@ function loadOrders(): Record<ModeName, string[]> {
   return { learn: fix('learn'), python: fix('python'), java: fix('java') }
 }
 
+// Programs that come with CodeNext were checked before; anything else is checked by real Python.
+const OURS = new Set([...EXAMPLES, ...CSA, ...COURSES.flatMap((c) => c.lessons)].map((e) => e.code.trim()))
+const LUCKY = /\b(random|randint|choice|shuffle|time|datetime|input|id|hash)\b/
+
 const waiting = (code: string): Shown => ({ code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' })
 
 export default function VisualiserPage() {
@@ -102,7 +109,7 @@ export default function VisualiserPage() {
   const [pane, setPane] = useState<'code' | 'watch'>('code')
   const editor = useRef<EditorHandle>(null)
   const job = useRef(0)
-  const playback = usePlayback(shownRun.frames)
+  const playback = usePlayback(shownRun.frames, !shownRun.error)
   const { play, reset } = playback
   const [orders, setOrders] = useState(loadOrders)
   const items = itemsOf(mode, course)
@@ -161,52 +168,122 @@ export default function VisualiserPage() {
     return () => window.clearTimeout(t)
   }, [toast])
 
+  // Runs a program in real Python. Java arrives here already translated.
+  const inPython = useCallback(async (text: string, m: ModeName, o: { answers?: string[]; seed?: number; onStatus?: (s: string) => void } = {}): Promise<Shown & { output: string; broken?: boolean }> => {
+    const { runPython } = await import('../python/pyodideRunner')
+    const java = m === 'java' ? runJava(text).translation : null
+    const raw = await runPython(java?.python ?? text, o)
+    const r = java ? { ...raw, ...point(raw, java), errorLine: raw.errorLine ? java.map[raw.errorLine - 1] || null : null } : raw
+    return { code: text, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python', ask: r.ask !== null, output: raw.output, broken: raw.broken }
+  }, [])
+
+  // The easy engine is quick and explains more, but only real Python has the last word.
+  const settle = useCallback(async (text: string, m: ModeName, easy: Shown, seed = 1): Promise<Shown> => {
+    if (easy.engine === 'learn' && !easy.error && (m === 'java' || OURS.has(text.trim()))) return easy
+    if (m === 'java' && easy.engine === 'learn') return easy
+    const real = await inPython(text, m, { seed })
+    if (real.broken) return easy.engine === 'learn' ? { ...easy, unsure: false } : real
+    if (easy.engine !== 'learn') return real
+    if (easy.error) return real.error && (real.errorLine === easy.errorLine || /^SyntaxError|^IndentationError|^NameError/.test(real.error)) ? { ...easy, unsure: false } : real
+    const same = easy.frames[easy.frames.length - 1]?.output.join('\n').trimEnd() === bare(real.output).trimEnd()
+    return same || LUCKY.test(text) ? easy : real
+  }, [inPython])
+
   // While typing, get the steps ready after a short pause.
+  const checked = useRef('')
   useEffect(() => {
-    if (code === shownRun.code) return
-    const t = window.setTimeout(() => show(mode !== 'python' ? quick(code, mode === 'java') : waiting(code)), 700)
+    if (code === shownRun.code && checked.current === mode + code) return
+    const t = window.setTimeout(async () => {
+      const easy = mode !== 'python' ? quick(code, mode === 'java') : waiting(code)
+      if (code !== shownRun.code) show({ ...easy, unsure: !!easy.error && mode !== 'java' })
+      checked.current = mode + code
+      if (!code.trim()) return
+      if (mode === 'python' && LISTS.python.some((e) => e.code === code)) { void import('../python/pyodideRunner').then((p) => p.wakePython()); return }
+      const mine = job.current
+      const best = await settle(code, mode, easy)
+      if (job.current !== mine) return
+      if (best === easy || best.ask) setShownRun((now) => (now.unsure ? { ...now, unsure: false } : now))
+      else { job.current++; setShownRun(best); reset() }
+    }, 700)
     return () => window.clearTimeout(t)
-  }, [code, mode, shownRun.code, show])
+  }, [code, mode, shownRun.code, show, settle, reset])
 
   const { allowed } = useAuth()
   const [plain, setPlain] = useState(false) // only the output, no animation
+  const answers = useRef<string[]>([])
+  const seed = useRef(1)
   const start = useCallback(async (only: boolean) => {
     if (!allowed()) return
     setPlain(only)
     setPane('watch')
     addMinutes(0.1)
-    if (mode !== 'python') {
+    answers.current = []
+    seed.current = Math.floor(Math.random() * 1e9)
+    checked.current = mode + code
+    if (mode !== 'python' && shownRun.engine !== 'python') {
       const r = quick(code, mode === 'java')
-      if (r.engine === 'learn') {
+      if (r.engine === 'learn' && !r.error) {
         show(r)
         if (!only) play()
         return
       }
     }
     // Everything else runs in real Python, and animates the same way.
+    const { stopPython } = await import('../python/pyodideRunner')
+    stopPython()
     show(waiting(code))
     const mine = job.current
-    setBusy('Getting Python ready…')
-    const { runPython } = await import('../python/pyodideRunner')
-    const java = mode === 'java' ? runJava(code).translation : null
-    const raw = await runPython(java?.python ?? code, (msg) => { if (job.current === mine) setBusy(msg) })
+    setBusy('Waking up Python')
+    const easy = mode === 'learn' ? quick(code) : waiting(code)
+    const real = await inPython(code, mode, { seed: seed.current, onStatus: (msg) => { if (job.current === mine) setBusy(msg) } })
     if (job.current !== mine) return
-    const r = java ? { ...raw, ...point(raw, java), errorLine: raw.errorLine ? java.map[raw.errorLine - 1] || null : null } : raw
+    // For a real mistake, the easy engine often explains it in simpler words.
+    const r = real.error && easy.error && !real.broken && real.errorLine === easy.errorLine && easy.engine === 'learn' ? easy : real
     setBusy(null)
-    setShownRun({ code, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python' })
+    setShownRun(r)
     if (!only && r.frames.length > 1) play()
-  }, [code, mode, play, show, allowed])
+  }, [code, mode, play, show, allowed, inPython, shownRun.engine])
   const runNow = useCallback(() => void start(false), [start])
   useEffect(() => { if (playback.playing) setPlain(false) }, [playback.playing])
 
-  function fixIt() {
+  // An answer to input(): the program starts again with the answers so far,
+  // which takes the same steps, and goes on from where it stopped.
+  const answer = useCallback(async (text: string) => {
+    const at = shownRun.frames.length - 1
+    const mine = job.current
+    answers.current = [...answers.current, text]
+    const r = await inPython(code, mode, { answers: answers.current, seed: seed.current })
+    if (job.current !== mine) return
+    setShownRun(r)
+    if (plain) playback.seek(r.frames.length - 1)
+    else play(Math.min(at, r.frames.length - 1))
+  }, [shownRun.frames.length, code, mode, inPython, plain, playback, play])
+
+  const [mending, setMending] = useState(false)
+  async function fixIt() {
+    if (mending) return
     const java = mode === 'java'
     const past = [...good.current, ...(original ? [original.code] : [])]
-    const done = fixCode(code, (c) => { const r = java ? runJava(c, false, 20000) : run(c, { record: false, maxSteps: 20000 }); return { error: r.error, line: r.errorLine, unsupported: r.unsupported } }, past, java)
+    const easyTest = (c: string) => { const r = java ? runJava(c, false, 20000) : run(c, { record: false, maxSteps: 20000 }); return { error: r.error, line: r.errorLine, unsupported: r.unsupported } }
+    let done = mode === 'python' || shownRun.engine === 'python' ? null : fixCode(code, easyTest, past, java)
+    if (!done && !java) {
+      setMending(true)
+      const { checkPython, runPython } = await import('../python/pyodideRunner')
+      done = await fixLive(code, async (c) => {
+        const bad = await checkPython(c)
+        if (bad) return { error: bad.text, line: bad.line }
+        const r = await runPython(c)
+        return { error: r.error, line: r.errorLine }
+      }, past).catch(() => null)
+      setMending(false)
+    }
     if (!done) { setToast(shownRun.errorLine ? `Check line ${shownRun.errorLine}` : 'Check your code'); return }
     setCodeState(done.code)
     show(mode !== 'python' ? quick(done.code, java) : waiting(done.code))
     setMended({ line: done.line, key: Date.now() })
+    const fixed = done.code
+    const best = await settle(fixed, mode, mode !== 'python' ? quick(fixed, java) : waiting(fixed))
+    setShownRun((now) => (now.code === fixed && !best.ask ? best : now))
   }
 
   function switchMode(m: ModeName) {
@@ -238,7 +315,7 @@ export default function VisualiserPage() {
   const frame = shownRun.frames[playback.index]
   const fresh = shownRun.code === code
   const line = fresh && playback.index > 0 ? frame?.line ?? 0 : 0
-  const error = fresh ? shownRun.error : null
+  const error = fresh && !shownRun.unsure ? shownRun.error : null
   const original = items.find((e) => e.title === title)
   const lesson = mode !== 'python' && course ? COURSES.find((c) => c.id === course)?.lessons.find((l) => l.title === title) : undefined
   const at = items.findIndex((e) => e.title === title)
@@ -296,7 +373,7 @@ export default function VisualiserPage() {
         </section>
         <Divider />
         <section className="cx-right">
-          <VizPanel plain={plain} java={mode === 'java'}
+          <VizPanel plain={plain} java={mode === 'java'} onAnswer={answer}
             frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
             oops={error ? (shownRun.errorLine ? `Line ${shownRun.errorLine}` : 'Tap the bolt') : undefined}
             empty={error ? <Bolt big line={shownRun.errorLine} onFix={fixIt} /> : <><b className="cx-press">Press <em>Run</em></b></>}

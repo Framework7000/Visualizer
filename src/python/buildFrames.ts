@@ -2,15 +2,17 @@
 // Learn engine makes. Python reports a line just BEFORE it runs, so each step
 // here pairs a line with the state recorded right after it finished.
 
-import { formatValue } from '../lang/interpreter'
-import { Access, Frame, isDict, StepKind, TreeNode, TurtleLine, TurtleState, Value } from '../lang/types'
+import { formatValue, markAs } from '../lang/interpreter'
+import { Access, Frame, Heap, isDict, isObj, StepKind, TreeNode, TurtleLine, TurtleState, Value } from '../lang/types'
+import { bare, Terminal } from './terminal'
 
 type Vars = Record<string, Value>
-type Pen = [number, number, number, number, number, boolean, string, number, boolean]
+type Pen = [number, number, number, number, number, boolean, string, number, boolean, number, string | null]
 
 export interface RawEvent {
-  k: 'line' | 'call' | 'return'
+  k: 'line' | 'call' | 'return' | 'exc'
   line: number
+  inner: boolean // the part after the colon in "if x: do this"
   fid: number // which function call this belongs to
   vars: Vars
   out: number // characters printed so far
@@ -18,20 +20,30 @@ export interface RawEvent {
   node: number
   val: Value
   pen: Pen | null
+  heap: number // which picture of the linked objects, or -1
+  slept: number // seconds waited so far
+  whole: string[]
 }
 
 export interface RawTrace {
   events: RawEvent[]
   tree: TreeNode[]
   output: string
-  error: string | null
+  error: { text: string; line: number | null } | null
   truncated: boolean
+  still: boolean // it was still going, so we stopped it
+  ask: string | null
+  heaps: Heap[]
+  words: ([number, number, string, string, number, string] | null)[]
+  images: string[]
+  source: string // the program as it ran, with paste mistakes repaired
   lines: ([number, number, number, number, string, number] | null)[]
   fills: ({ points: [number, number][]; color: string } | null)[]
 }
 
 export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; tree: TreeNode[] } {
   const src = source.replace(/\r\n/g, '\n').split('\n')
+  revive(raw)
   const chars = Array.from(raw.output)
   const { events } = raw
   const frames: Frame[] = []
@@ -40,10 +52,11 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
   const rounds = new Map<string, number>() // loop header -> times around
   let shownOut = 0
 
+  const screen = new Terminal()
+  let fed = 0
   const linesUntil = (n: number) => {
-    const lines = chars.slice(0, n).join('').split('\n')
-    if (lines[lines.length - 1] === '') lines.pop()
-    return lines
+    if (n > fed) { screen.feed(chars.slice(fed, n).join('')); fed = n }
+    return screen.get()
   }
   const turtleAt = (pen: Pen | null): TurtleState | undefined => {
     if (!pen) return undefined
@@ -52,7 +65,7 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
       return seen.slice(seen.lastIndexOf(null) + 1) as T[]
     }
     const lines: TurtleLine[] = since(raw.lines, pen[0]).map(([x1, y1, x2, y2, color, width]) => ({ x1, y1, x2, y2, color, width }))
-    return { x: pen[2], y: pen[3], angle: pen[4], penDown: pen[5], color: pen[6], hidden: pen[8], lines, fills: since(raw.fills, pen[1]) }
+    return { x: pen[2], y: pen[3], angle: pen[4], penDown: pen[5], color: pen[6], hidden: pen[8], lines, fills: since(raw.fills, pen[1]), paper: pen[10] ?? undefined, words: since(raw.words, pen[9]).map(([x, y, text, color, size, align]) => ({ x, y, text, color, size, align })) }
   }
   const push = (at: RawEvent, state: RawEvent, step: Partial<Frame> & { note: string; kind: StepKind }) => {
     frames.push({
@@ -63,6 +76,8 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
       stack: at.stack,
       nodeId: at.node,
       turtle: turtleAt(state.pen),
+      heap: raw.heaps[state.heap],
+      decimals: state.whole.length ? state.whole : undefined,
       ...step,
     })
     shownOut = state.out
@@ -71,7 +86,11 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
   const finishLine = (at: RawEvent, after: RawEvent) => {
     const text = (src[at.line - 1] ?? '').trim()
     const { changed, writes, said } = diff(at.vars, after.vars)
-    const inBody = after.k !== 'return' && isInside(src, at.line, after.line)
+    const inBody = after.k !== 'return' && (after.line === at.line ? after.inner : isInside(src, at.line, after.line))
+    if (after.k === 'exc') return push(at, after, { note: `Oops! ${clip(String(after.val), 70)}`, kind: 'oops', changed })
+    const waited = after.slept - at.slept
+    const inline = at.inner ? /^(?:if|elif|else|while|for|try|except|with)\b.*?:\s+(.*)$/.exec(text)?.[1] ?? text : text
+    if (at.inner) return plain(at, after, inline, changed, writes, said, waited)
 
     if (/^(if|elif|while)\b/.test(text)) {
       const word = /^\w+/.exec(text)![0]
@@ -102,12 +121,23 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
     if (def) {
       return push(at, after, { note: def[1] === 'def' ? `Learn a new command: ${def[2]}()` : `Learn a new kind of thing: ${def[2]}`, kind: 'assign' })
     }
+    plain(at, after, text, changed, writes, said, waited)
+  }
+
+  const plain = (at: RawEvent, after: RawEvent, text: string, changed: string[], writes: Access[], said: string, waited: number) => {
     const mod = /^(?:import|from)\s+(\w+)/.exec(text)
     if (mod) return push(at, after, { note: `Get the ${mod[1]} toolbox ready`, kind: 'assign' })
     if (after.out > shownOut) {
-      const printed = chars.slice(shownOut, after.out).join('').trim().replace(/\s+/g, ' ')
-      return push(at, after, { note: printed ? `Print “${clip(printed, 60)}”` : 'Print on the screen', kind: 'print', changed, accesses: writes })
+      const fresh = bare(chars.slice(shownOut, after.out).join(''))
+      const printed = fresh.trim().replace(/\s+/g, ' ')
+      if (/\binput\s*\(/.test(text)) return push(at, after, { note: said || 'Ask a question and wait', kind: 'assign', changed, accesses: writes })
+      const art = fresh.trimEnd().split('\n').length
+      return push(at, after, { note: !printed ? 'Print an empty line' : art > 2 && !/[A-Za-z0-9]{3}/.test(printed) ? `Print the picture, ${art} lines` : `Print “${clip(printed, 60)}”`, kind: 'print', changed, accesses: writes })
     }
+    if (waited > 0 && !changed.length) return push(at, after, { note: `Wait ${waited < 1 ? 'a moment' : `${Math.round(waited * 10) / 10} second${waited === 1 ? '' : 's'}`}`, kind: 'update' })
+    const word = /^(\w+)\b/.exec(text)?.[1] ?? ''
+    const fixed = SIMPLE[word]
+    if (fixed && !changed.length) return push(at, after, { note: fixed(text), kind: 'update' })
     push(at, after, { note: said || clip(text, 70), kind: writes.length ? 'update' : changed.length ? 'assign' : 'update', changed, accesses: writes })
   }
 
@@ -136,10 +166,14 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
 
   if (frames.length > 0 && !raw.error) {
     const last = events[events.length - 1]
-    push({ ...last, line: 0, stack: [], node: -1 }, { ...last, out: chars.length, pen: last.pen && ([raw.lines.length, raw.fills.length, ...last.pen.slice(2)] as Pen) }, {
-      note: raw.truncated ? 'Finished! (Only the first part is shown step by step.)' : 'All done!',
-      kind: 'done',
-    })
+    if (raw.ask !== null) {
+      push(last, { ...last, out: chars.length }, { note: 'Your turn! Type an answer.', kind: 'ask', ask: raw.ask })
+    } else {
+      push({ ...last, line: 0, stack: [], node: -1 }, { ...last, out: chars.length, pen: last.pen && ([raw.lines.length, raw.fills.length, ...last.pen.slice(2, 9), raw.words.length, last.pen[10]] as Pen) }, {
+        note: raw.still ? 'This program goes on and on, so we stop here.' : raw.truncated ? 'Finished! (Only the first part is shown step by step.)' : 'All done!',
+        kind: 'done',
+      })
+    }
   }
   const toFrame = (i: number) => (i < 0 ? -1 : frameAt[i] ?? frames.length - 1)
   return { frames, tree: raw.tree.map((n) => ({ ...n, born: toFrame(n.born), dead: toFrame(n.dead), result: results.get(n.id) })) }
@@ -147,8 +181,45 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
 
 // ---- Helpers ------------------------------------------------------------------
 
+const rest = (t: string) => clip(t.replace(/^\w+\s*/, '').replace(/:\s*(#.*)?$/, ''), 40)
+const SIMPLE: Record<string, (text: string) => string> = {
+  try: () => 'Try this part carefully',
+  except: (t) => (rest(t) ? `Catch the problem: ${rest(t).replace(/ as \w+$/, '')}` : 'Catch the problem'),
+  finally: () => 'Always do this part',
+  with: (t) => `Open ${rest(t).replace(/ as \w+$/, '')}`,
+  break: () => 'Stop the loop right here',
+  continue: () => 'Skip to the next round',
+  pass: () => 'Do nothing here',
+  match: (t) => `Look at ${rest(t)}`,
+  case: (t) => `Is it ${rest(t)}?`,
+  raise: (t) => `Report a problem: ${rest(t)}`,
+  assert: (t) => `Make sure ${rest(t)}`,
+  yield: (t) => `Hand over ${rest(t) || 'a turn'}`,
+  global: (t) => `Use the shared ${rest(t)}`,
+  nonlocal: (t) => `Use the outer ${rest(t)}`,
+  del: (t) => `Remove ${rest(t)}`,
+  await: () => 'Wait for it to finish',
+}
+
+// Tuples, sets and huge numbers arrive in a small wrapper; this opens it.
+function revive(raw: RawTrace) {
+  const open = (v: unknown): Value => {
+    if (typeof v !== 'object' || v === null) return v as Value
+    if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) v[i] = open(v[i]); return v as Value }
+    const o = v as { __seq__?: string; v?: unknown; __kind__?: string; entries?: [string, unknown][] }
+    if (o.__seq__) return markAs(open(o.v) as Value[], o.__seq__)
+    if (o.entries) for (const e of o.entries) e[1] = open(e[1])
+    return o as unknown as Value
+  }
+  for (const ev of raw.events) {
+    for (const k of Object.keys(ev.vars)) ev.vars[k] = open(ev.vars[k])
+    ev.val = open(ev.val)
+  }
+  for (const h of raw.heaps) for (const o of Object.values(h)) for (const e of o.entries) e[1] = open(e[1]) as (typeof e)[1]
+}
+
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1) + '…')
-const short = (v: Value) => clip(formatValue(v), 32)
+const short = (v: Value) => (typeof v === 'string' && v.includes('\n') ? 'a text picture' : isObj(v) && v.table ? 'a table' : isObj(v) && v.typeName === 'int' ? 'a huge number' : isDict(v) && v.typeName ? `a ${v.typeName}` : clip(formatValue(v), 32))
 const indentOf = (line: string) => /^\s*/.exec(line)![0].replace(/\t/g, '    ').length
 
 // Is `line` part of the indented block that starts at `header`?
@@ -177,7 +248,7 @@ function diff(before: Vars, after: Vars): { changed: string[]; writes: Access[];
       else if (now.length < old.length) said.push(`Take something out of ${name}`)
       else if (cells.length === 2) said.push(`Swap ${name}[${cells[0]}] and ${name}[${cells[1]}]`)
       else said.push(`Change ${name}`)
-    } else if (old === undefined || isDict(now) || typeof now !== 'number') {
+    } else if (old === undefined || isDict(now) || typeof now !== 'number' || typeof old !== 'number') {
       said.push(old !== undefined && isDict(now) ? `Update ${name}` : `Put ${short(now)} into ${name}`)
     } else {
       said.push(`${name} goes from ${short(old)} to ${short(now)}`)
@@ -188,7 +259,7 @@ function diff(before: Vars, after: Vars): { changed: string[]; writes: Access[];
 
 // Writes a rule with real values in place of simple names: "nums[j] > 3" -> "8 > 3".
 function fillIn(cond: string, vars: Vars, reads: Access[]): string {
-  const simple = (v: Value | undefined) => (v !== undefined && !isDict(v ?? 0) && !Array.isArray(v) ? short(v) : null)
+  const simple = (v: Value | undefined) => (v !== undefined && !isDict(v ?? 0) && !isObj(v) && !Array.isArray(v) ? short(v) : null)
   const indexed = cond.replace(/\b([A-Za-z_]\w*)\[([\w\s+-]+)\]/g, (all, name: string, index: string) => {
     const list = vars[name]
     if (!Array.isArray(list)) return all

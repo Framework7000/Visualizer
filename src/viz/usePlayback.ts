@@ -17,7 +17,7 @@ export interface Playback {
   seek: (i: number) => void
   step: (by: number) => void
   toggle: () => void
-  play: () => void
+  play: (from?: number) => void
   reset: () => void
   setSpeed: (s: number) => void
   setVoice: (v: boolean) => void
@@ -46,8 +46,10 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
     if (!playing) return
     if (at >= last) {
       setPlaying(false)
-      if (last > 0) {
-        soundSynth.playDone()
+      if (last > 0 && frames[last].ask !== undefined) {
+        if (voice && speed <= 1) say(frames[last], () => {})
+      } else if (last > 0) {
+        if (celebrate) soundSynth.playDone()
         if (voice && speed <= 1) window.setTimeout(() => say(frames[last], () => {}), 350)
         if (celebrate) fireConfetti()
       }
@@ -93,9 +95,9 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
     // Stepping by hand reads that step out too.
     if (voiceRef.current && to !== atRef.current) window.setTimeout(() => say(framesRef.current[to], () => {}))
   }, [])
-  const play = useCallback(() => {
+  const play = useCallback((from = 0) => {
     if (voiceRef.current) warmUp()
-    setIndex(0)
+    setIndex(from)
     setPlaying(true)
   }, [])
   const reset = useCallback(() => {

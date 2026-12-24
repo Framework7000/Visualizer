@@ -3,17 +3,19 @@
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion'
 import { ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { formatValue, valueWords } from '../lang/interpreter'
-import { Frame, isDict, StepKind, TreeNode, Value } from '../lang/types'
+import { Frame, isDict, isObj, StepKind, TreeNode, Value } from '../lang/types'
+import { bare } from '../python/terminal'
 import { trackIds } from './barIds'
 import FitBox from './FitBox'
 import { Links, Pegs } from './Links'
 import { Bars, Chips, Dict, Fork, Grid, Pointer, Shelves, shown, Tree, TurtleView, Vars } from './pieces'
 import { fitOutput, rowsOf } from './outputFit'
+import { Answer, Art, DataTable, Ink, Linked, planOf, Spotlight, trimArt } from './scenes'
 import { Look, looks } from './shapes'
 import { Playback } from './usePlayback'
 
 const KIND: Record<StepKind, string> = {
-  start: 'Start', assign: 'Store', print: 'Print', check: 'Check', loop: 'Loop', update: 'Do', call: 'Call', return: 'Return', done: 'Done',
+  start: 'Start', assign: 'Store', print: 'Print', check: 'Check', loop: 'Loop', update: 'Do', call: 'Call', return: 'Return', oops: 'Oops', ask: 'Ask', done: 'Done',
 }
 
 interface Props {
@@ -25,12 +27,13 @@ interface Props {
   busy?: string | null // message while the Python engine is getting ready
   empty?: ReactNode
   plain?: boolean // only the output, without the animation
+  onAnswer?: (text: string) => void // the program asked something and got this answer
   oops?: string // shown instead of the first hint when the code has a mistake
 }
 
 const INDEX_NAMES = new Set(['i', 'j', 'k', 'idx', 'index', 'pos', 'lo', 'hi', 'low', 'high', 'mid', 'left', 'right', 'start', 'end', 'min_index', 'max_index', 'pivot', 'smallest'])
 
-export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty, oops, plain }: Props) {
+export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty, oops, plain, onAnswer }: Props) {
   const { index, playing, stepMs } = playback
   valueWords(java)
   const root = useRef<HTMLDivElement>(null)
@@ -52,6 +55,7 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
   const frame = frames[index] as Frame | undefined
   const ids = useMemo(() => trackIds(frames), [frames])
   const look = useMemo(() => looks(frames), [frames])
+  const asking = !busy && !playing && index === frames.length - 1 && frame?.ask !== undefined && onAnswer ? onAnswer : undefined
   const hasTurtle = useMemo(() => frames.some((f) => f.turtle), [frames])
   // Few, simple values: draw them big. Decided once per run so nothing jumps.
   const roomy = useMemo(() => {
@@ -59,7 +63,7 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
     let most = 0
     for (const f of frames) {
       const vs = Object.values(f.vars)
-      if (vs.some((v) => Array.isArray(v) && (v.length > 10 || v.some((x) => typeof x === 'number' || Array.isArray(x))))) return false
+      if (f.heap || vs.some((v) => (typeof v === 'string' && v.includes('\n')) || (isObj(v) && !!v.table) || Array.isArray(v) && (v.length > 10 || v.some((x) => typeof x === 'number' || Array.isArray(x))))) return false
       most = Math.max(most, vs.reduce<number>((n, v) => n + (Array.isArray(v) || isDict(v) ? 3 : typeof v === 'string' && v.length > 30 ? 9 : 1), 0))
     }
     return most <= 9
@@ -70,7 +74,7 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
   return (
     <MotionConfig reducedMotion="user" transition={{ type: 'spring', duration: move, bounce: 0.1 }}>
       <div className="cx-viz" ref={root} style={{ '--move': `${move}s` } as React.CSSProperties}>
-        {plain && !busy && frame ? <Output plain lines={all} all={all} fresh={false} room={box.h} width={box.w} images={images} /> : <>
+        {plain && !busy && frame ? <Output plain lines={all} all={all} fresh={false} room={box.h} width={box.w} images={images} onAnswer={asking} /> : <>
         <Narration frame={busy ? undefined : frame} index={index} oops={oops} />
         <div className="cx-stage">
           {busy ? (
@@ -83,7 +87,7 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
             </FitBox>
           )}
         </div>
-        <Output lines={busy ? [] : frame?.output ?? []} all={all} fresh={frame?.kind === 'print'} room={box.h} width={box.w} images={[]} />
+        <Output lines={busy ? [] : frame?.output ?? []} all={all} fresh={frame?.kind === 'print'} room={box.h} width={box.w} images={[]} onAnswer={asking} />
         <PlayerBar playback={playback} total={frames.length} />
         </>}
       </div>
@@ -143,7 +147,12 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
   const hot = frame.changed ?? []
   const lists = entries.filter((e): e is [string, Value[]] => Array.isArray(e[1]))
   const dicts = entries.filter(([, v]) => isDict(v))
-  const plain = entries.filter(([, v]) => !Array.isArray(v) && !isDict(v))
+  const plan = useMemo(() => planOf(frames), [frames])
+  // Objects drawn as a picture of nodes and arrows do not also need a list of their fields.
+  const inHeap = (v: Value) => isDict(v) && v.id !== undefined && !!plan && !!frame.heap?.[v.id]
+  const art = entries.filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].includes('\n') && trimArt(e[1]).length > 1)
+  const tables = entries.filter(([, v]) => isObj(v) && v.table)
+  const plain = entries.filter(([n, v]) => !Array.isArray(v) && !isDict(v) && !art.some(([a]) => a === n) && !(isObj(v) && v.table))
   const shape = (n: string) => look[n]?.shape ?? 'chips'
   const graphs = dicts.filter(([n]) => shape(n) === 'graph')
   const cell = (rows: string[], cols: string[], v: Value[]): [number, number] | null => {
@@ -168,7 +177,7 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
   }
   const color = (n: string) => (names.includes(n) && flat.length ? names.indexOf(n) : null)
   const grids = lists.filter(([n, v]) => shape(n) === 'grid' && v.length > 0)
-  const showTree = isTree(tree) && !Object.values(look).some((l) => l.shape === 'graph' || l.shape === 'pegs')
+  const showTree = isTree(tree) && !plan && !Object.values(look).some((l) => l.shape === 'graph' || l.shape === 'pegs')
   // Bars need room: with a tree, a map, a grid or several lists they become plain numbers.
   const tight = showTree || graphs.length > 0 || grids.length > 0 || Object.values(look).filter((l) => l.shape === 'bars').length > 2 || Object.values(look).some((l) => l.shape === 'shelves')
   const nothing = entries.length === 0 && !forks && !hasTurtle && !showTree && images.length === 0
@@ -179,6 +188,8 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
         return shape(name) === 'bars' && !tight ? <Bars key={name} look={look[name]} values={v as number[]} {...p} /> : <Chips key={name} values={v} lights={shape(name) === 'lights'} {...p} />
       })
   if (nothing) {
+    if (frame.output.length > 0) return <>{!!frame.stack?.length && <Calls stack={frame.stack} />}<Spotlight frames={frames} index={index} /></>
+    if (frame.stack?.length) return <Calls stack={frame.stack} />
     return <div className="cx-nothing"><Boxes /><span>{frame.kind === 'done' ? 'This program only prints, see Output' : 'Press play. The animation runs here.'}</span></div>
   }
   return (
@@ -193,7 +204,9 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
           ))}
         </div>
       )}
-      {!showTree && !graphs.length && !!frame.stack?.length && <div className="cx-stack"><small>call stack</small>{frame.stack.map((s, i, all) => <motion.span key={`${i}${s}`} className={i === all.length - 1 ? 'now' : ''} initial={{ opacity: 0, y: -26, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }}>{s}()</motion.span>)}</div>}
+      {!showTree && !graphs.length && !!frame.stack?.length && <Calls stack={frame.stack} />}
+      {plan && frame.heap && <Linked heap={frame.heap} plan={plan} vars={frame.vars} hot={hot} />}
+      {images.length === 0 && tables.map(([name, v]) => isObj(v) && <DataTable key={name} name={name} value={v} hot={hot.includes(name)} />)}
       {hasTurtle && <TurtleView frames={frames} index={index} />}
       {showTree && <Tree nodes={tree} index={index} active={frame.nodeId ?? -1} />}
       {graphs.map(([name, v]) => {
@@ -202,10 +215,11 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
       })}
       {dicts.map(([name, v]) => shape(name) === 'pegs' && isDict(v) && <Pegs key={name} name={name} dict={v} />)}
       {images.length === 0 && grids.length > 0 && <div className="cx-grids">{grids.map(([name, v]) => <Grid key={name} name={name} rows={v as Value[][]} before={prev && name in prev.vars && Array.isArray(prev.vars[name]) ? prev.vars[name] as Value[][] : undefined} hot={hot.includes(name)} spot={cell(['r', 'row', 'i', 'y'], ['c', 'col', 'j', 'x'], v)} />)}</div>}
+      {art.slice(0, 2).map(([name, v]) => <Art key={name} name={name} rows={trimArt(v).slice(0, 60)} hot={hot.includes(name)} />)}
       {forks && <Fork check={asked?.check} step={asked ? frames.indexOf(asked) : -1} />}
       {tight && drawn.length > 0 ? <div className="cx-lists">{drawn}</div> : drawn}
 
-      {images.length === 0 && dicts.some(([n]) => shape(n) === 'dict') && <div className="cx-dicts">{dicts.map(([name, v]) => shape(name) === 'dict' && isDict(v) && <Dict key={name} name={name} dict={v} hot={hot.includes(name)} />)}</div>}
+      {images.length === 0 && dicts.some(([n, v]) => shape(n) === 'dict' && !inHeap(v)) && <div className="cx-dicts">{dicts.map(([name, v]) => shape(name) === 'dict' && isDict(v) && !inHeap(v) && <Dict key={name} name={name} dict={v} hot={hot.includes(name)} />)}</div>}
       {(images.length === 0 || !last) && plain.length > 0 && <Vars items={plain.slice(0, 12)} before={prev?.vars ?? {}} decimals={frame.decimals} round={frame.loop} step={index} hot={hot} pointerColor={color} />}
     </>
   )
@@ -213,6 +227,11 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
 
 // Worth drawing only when calls happen inside other calls.
 const isTree = (tree: TreeNode[]) => tree.length > 2 && tree.some((n) => n.depth > 0)
+
+function Calls({ stack }: { stack: string[] }) {
+  const near = stack.slice(-5)
+  return <div className="cx-stack">{near.map((s, i) => <motion.span key={`${stack.length - near.length + i}${s}`} className={i === near.length - 1 ? 'now' : ''} initial={{ opacity: 0, y: -26, scale: 0.7 }} animate={{ opacity: 1, y: 0, scale: 1 }}>{s}()</motion.span>)}</div>
+}
 
 function Boxes() {
   return (
@@ -225,21 +244,22 @@ function Boxes() {
 }
 
 // The printed lines. The box grows with them and the picture above gives way, so nothing scrolls.
-function Output({ lines, all, fresh, room, width, plain, images }: { lines: string[]; all: string[]; fresh: boolean; room: number; width: number; plain?: boolean; images: string[] }) {
+function Output({ lines, all, fresh, room, width, plain, images, onAnswer }: { lines: string[]; all: string[]; fresh: boolean; room: number; width: number; plain?: boolean; images: string[]; onAnswer?: (text: string) => void }) {
   const body = useRef<HTMLDivElement>(null)
   const from = Math.max(0, lines.length - 300)
   const now = lines.slice(from)
   const space = plain ? room - 30 : Math.max(56, room - 176)
   // Sized once for everything the program will print, so letters keep their size while it plays.
-  const fit = useMemo(() => fitOutput(all.slice(-300), width, space, plain ? 10 : 18), [all, width, space, plain])
-  const rows = rowsOf(now, width, fit.line, fit.cols)
-  const height = plain ? undefined : Math.min(space, Math.max(56, Math.min(rows, Math.floor(space / fit.line)) * fit.line)) + 26
+  const fit = useMemo(() => fitOutput(all.slice(-300).map(bare), width, space, plain ? 10 : 12), [all, width, space, plain])
+  const rows = rowsOf(now.map(bare), width, fit.line, fit.cols)
+  const height = plain ? undefined : Math.min(space, Math.max(56, Math.min(rows, Math.floor(space / fit.line)) * fit.line)) + (onAnswer ? 44 : 0) + 26
   useEffect(() => { if (!fit.fits) body.current?.scrollTo({ top: body.current.scrollHeight, behavior: 'smooth' }) }, [lines.length, fit.fits])
   return (
     <div className={`cx-out ${plain ? 'plain' : ''}`} style={{ height }}>
       <div className="cx-out-line"><span>Output</span></div>
       <div className={`cx-out-body ${fit.fits ? '' : 'long'}`} ref={body} tabIndex={fit.fits ? undefined : 0} role="log" aria-label="Program output" style={{ fontSize: fit.line * 0.607, lineHeight: `${fit.line}px`, columnCount: fit.cols > 1 ? fit.cols : undefined }}>
-        {lines.length === 0 ? !images.length && <span className="dim"><b /><em>{plain ? 'This program prints nothing' : 'Nothing yet'}</em></span> : now.map((l, i) => <div key={from + i} className={fresh && from + i === lines.length - 1 ? 'new' : ''}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}>{l || ' '}</span></div>)}
+        {lines.length === 0 ? !images.length && <span className="dim"><b /><em>{plain ? 'This program prints nothing' : 'Nothing yet'}</em></span> : now.map((l, i) => <div key={from + i} className={fresh && from + i === lines.length - 1 ? 'new' : ''}><em>&gt;</em><span style={{ '--n': Math.max(1, l.length) } as React.CSSProperties}><Ink line={l || ' '} /></span></div>)}
+        {onAnswer && <Answer key={all.length} onSend={onAnswer} />}
       </div>
       {plain && images.length > 0 && <div className="cx-out-pics">{images.map((x, i) => <img key={i} src={`data:image/png;base64,${x}`} alt={`Chart ${i + 1} made by the program`} />)}</div>}
     </div>
@@ -292,8 +312,8 @@ function useFlyingValues(root: React.RefObject<HTMLDivElement>, frame: Frame | u
     const target = printed ? root.current.querySelector('.cx-out-body') : name ? root.current.querySelector(`[data-var="${CSS.escape(name)}"]`) : null
     const to = target?.getBoundingClientRect()
     if (!to) return
-    const value = name ? frame.vars[name] : frame.output[frame.output.length - 1]
-    if (value === undefined || Array.isArray(value) || isDict(value)) return
+    const value = name ? frame.vars[name] : bare(frame.output[frame.output.length - 1] ?? '').trim()
+    if (value === undefined || value === '' || Array.isArray(value) || isDict(value) || isObj(value) || (typeof value === 'string' && value.includes('\n'))) return
     const chip = document.createElement('div')
     chip.className = 'cx-fly'
     chip.textContent = shown(value, 16)

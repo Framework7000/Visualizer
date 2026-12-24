@@ -5,13 +5,14 @@
   "type": "module",
   "description": "CodeNext by GradeNext: write Python and watch every step come to life (grades 2-8).",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "node tools/python/pack.mjs && vite",
+    "build": "node tools/python/pack.mjs && tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist",
-    "test": "vitest run"
+    "test": "vitest run",
+    "python": "node tools/python/pack.mjs"
   },
   "dependencies": {
     "@fontsource-variable/baloo-2": "^5.3.1",

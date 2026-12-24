@@ -7,7 +7,7 @@ const dir = process.env.PYODIDE_DIR
 describe.skipIf(!dir)('full Python engine', () => {
   beforeAll(async () => {
     const { loadPyodide } = await import(/* @vite-ignore */ `${dir}/pyodide.mjs`)
-    Object.assign(globalThis, { loadPyodide: () => loadPyodide({ indexURL: dir }), prompt: () => 'Maya' })
+    Object.assign(globalThis, { loadPyodide: () => loadPyodide({ indexURL: dir }), fetch })
   }, 60000)
 
   it('pairs each line with what that line did', async () => {
@@ -32,7 +32,7 @@ describe.skipIf(!dir)('full Python engine', () => {
     expect(r.error).toBeNull()
     expect(r.output).toBe('8 [3, 1]\n')
     const end = r.frames.at(-1)!.vars
-    expect(end.d).toEqual({ __kind__: 'dict', typeName: 'Dog', entries: [['name', 'Rex'], ['tricks', ['sit']]] })
+    expect(end.d).toMatchObject({ __kind__: 'dict', typeName: 'Dog', entries: [['name', 'Rex'], ['tricks', ['sit']]] })
     expect(end).toMatchObject({ s: [1, 3], n: 'caught' })
     expect(r.frames.some((f) => f.note.startsWith('Jump into learn('))).toBe(true)
   })
@@ -42,7 +42,7 @@ describe.skipIf(!dir)('full Python engine', () => {
     expect(r.frames.filter((f) => f.note.startsWith('Give back')).at(-1)!.note).toBe('Give back 3')
   })
   it('supports input() and turtle', async () => {
-    const r = await runPython('name = input("Name? ")\nimport turtle\nt = turtle.Turtle()\nt.color("red")\nfor _ in range(4):\n    t.forward(50)\n    t.left(90)\nprint("Hi", name)')
+    const r = await runPython('name = input("Name? ")\nimport turtle\nt = turtle.Turtle()\nt.color("red")\nfor _ in range(4):\n    t.forward(50)\n    t.left(90)\nprint("Hi", name)', { answers: ['Maya'] })
     expect(r.error).toBeNull()
     expect(r.output).toBe('Name? Maya\nHi Maya\n')
     expect(r.frames.at(-1)!.turtle!.lines).toHaveLength(4)

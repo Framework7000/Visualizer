@@ -2,15 +2,15 @@
 // the call tree and the turtle.
 import { AnimatePresence, motion } from 'framer-motion'
 import { useMemo } from 'react'
-import { formatValue } from '../lang/interpreter'
-import { Access, DictValue, Frame, isDict, TreeNode, TurtleState, Value } from '../lang/types'
+import { formatValue, kindOf } from '../lang/interpreter'
+import { Access, DictValue, Frame, isDict, isObj, TreeNode, TurtleState, Value } from '../lang/types'
 import { layoutTree } from '../python/tree'
 import { Look } from './shapes'
 
 export interface Pointer { name: string; index: number; color: number; item?: boolean }
 
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1) + '…')
-export const shown = (v: Value, n = 60) => clip(typeof v === 'string' ? v.replace(/^(DataFrame|Series|ndarray): /, '') : formatValue(v), n)
+export const shown = (v: Value, n = 60) => clip(typeof v === 'string' ? v : isObj(v) ? v.text : formatValue(v), n)
 
 function touch(accesses: Access[], name: string, i: number): string {
   const kinds = accesses.filter((a) => a.name === name && a.index === i).map((a) => a.kind)
@@ -89,7 +89,7 @@ export function Chips({ name, values, ids, accesses, pointers, hot, lights }: {
 }) {
   return (
     <section className={`cx-card cx-chips ${lights ? 'lights' : name === 'stack' || name === 'queue' ? name : ''} ${hot ? 'hot' : ''}`} data-var={name}>
-      <header><b>{name}</b><small>{values.length === 0 ? 'empty' : `${values.length} item${values.length === 1 ? '' : 's'}`}</small></header>
+      <header><b>{name}</b><small>{values.length === 0 ? 'empty' : kindOf(values) ? kindOf(values) : `${values.length} item${values.length === 1 ? '' : 's'}`}</small></header>
       <div className="cx-chip-row">
         <AnimatePresence initial={false} mode="popLayout">
           {values.map((v, i) => (
@@ -116,7 +116,7 @@ export function Grid({ name, rows, before, hot, spot }: { name: string; rows: Va
           const fresh = !!before && (!before[r] || formatValue(before[r][c]) !== formatValue(v))
           return (
             <span key={`${r}-${c}`} className={`${v === 0 || v === '' || v === ' ' || v === '.' ? 'zero' : ''} ${fresh ? 'fresh' : ''} ${spot && spot[0] === r && spot[1] === c ? 'spot' : ''}`}>
-              <motion.b key={formatValue(v)} initial={{ scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>{shown(v, 6)}</motion.b>
+              <motion.b key={formatValue(v)} initial={{ scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>{v === ' ' || v === '' ? '·' : shown(v, 6)}</motion.b>
             </span>
           )
         }))}
@@ -173,9 +173,8 @@ export function Dict({ name, dict, hot }: { name: string; dict: DictValue; hot: 
   )
 }
 
-const OBJECT = /^([A-Za-z_]\w*): /
 const typeOf = (v: Value) =>
-  v === null ? 'none' : typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? (Number.isInteger(v) ? 'int' : 'float') : OBJECT.test(String(v)) && String(v).length > 20 ? 'object' : 'str'
+  isObj(v) ? (/^(int|float|complex)$/.test(v.typeName) ? 'int' : v.text.includes('\n') ? 'object' : 'thing') : v === null ? 'none' : typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? (Number.isInteger(v) ? 'int' : 'float') : 'str'
 
 export function Vars({ decimals = [], items, before, step, hot, pointerColor, round }: {
   decimals?: string[]; round?: { round: number; total: number }
@@ -202,11 +201,11 @@ export function Vars({ decimals = [], items, before, step, hot, pointerColor, ro
               initial={{ opacity: 0, scale: 0.5, y: 14 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.5 }}
             >
               {isHot && <i key={`r${step}`} className="cx-ripple" />}
-              <div className="cx-var-top"><span className={pc === null ? '' : `c${pc % 4}`}>{name}</span><small>{type === 'object' ? OBJECT.exec(String(v))![1] : type}</small></div>
+              <div className="cx-var-top"><span className={pc === null ? '' : `c${pc % 4}`}>{name}</span><small>{isObj(v) ? v.typeName : type}</small></div>
               <div className="cx-var-value">
                 <AnimatePresence initial={false} mode="popLayout">
                   <motion.b key={formatValue(v)} initial={{ y: 22, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -22, opacity: 0 }}>
-                    {type === 'object' ? shown(v, 230) : lit >= 0 ? [...String(v)].map((c, i) => <span key={i} className={i === lit ? 'lit' : i < lit ? 'past' : ''}>{c}</span>) : shown(v, 28) + (decimals.includes(name) && Number.isInteger(v) ? '.0' : '')}
+                    {isObj(v) ? shown(v, type === 'object' ? 400 : 44) : lit >= 0 ? [...String(v)].map((c, i) => <span key={i} className={i === lit ? 'lit' : i < lit ? 'past' : ''}>{c}</span>) : shown(v, 28) + (decimals.includes(name) && Number.isInteger(v) ? '.0' : '')}
                   </motion.b>
                 </AnimatePresence>
               </div>
@@ -283,6 +282,7 @@ export function TurtleView({ frames, index }: { frames: Frame[]; index: number }
     const xs = [0], ys = [0]
     for (const f of frames.length ? [frames[Math.floor(frames.length / 2)], frames[frames.length - 1]] : []) {
       f.turtle?.lines.forEach((l) => { xs.push(l.x1, l.x2); ys.push(-l.y1, -l.y2) })
+      f.turtle?.words?.forEach((w) => { const half = w.text.length * w.size * 0.4; xs.push(w.x - (w.align === 'left' ? 0 : half), w.x + half * (w.align === 'left' ? 2 : 1)); ys.push(-w.y + 8, -w.y - w.size * 1.4) })
       f.turtle?.fills?.forEach((p) => p.points.forEach(([x, y]) => { xs.push(x); ys.push(-y) }))
     }
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
@@ -313,6 +313,7 @@ export function TurtleView({ frames, index }: { frames: Frame[]; index: number }
     <section className="cx-card cx-turtle">
       <header><b>turtle canvas</b>{t && <small>x {Math.round(t.x)} · y {Math.round(t.y)} · {((Math.round(t.angle) % 360) + 360) % 360}°</small>}</header>
       <svg viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMidYMid meet">
+        {t?.paper && <rect x={view.x} y={view.y} width={view.w} height={view.h} rx={s * 14} fill={t.paper} />}
         {t?.fills?.map((f, i) => <polygon key={i} points={f.points.map(([x, y]) => `${x},${-y}`).join(' ')} fill={f.color} opacity={0.75} />)}
         <g fill="none" strokeLinecap="round" strokeLinejoin="round">
           {groups.map((g, i) => <path key={i} d={g.d} stroke={g.color} strokeWidth={g.width * Math.max(0.8, s * 0.55)} />)}
@@ -320,6 +321,7 @@ export function TurtleView({ frames, index }: { frames: Frame[]; index: number }
             <path key={index} className="cx-draw" pathLength={1} d={path(fresh)} stroke={fresh[0].color} strokeWidth={fresh[0].width * Math.max(0.8, s * 0.55)} />
           )}
         </g>
+        {t?.words?.map((w, i) => <text key={i} x={w.x} y={-w.y} fontSize={Math.max(w.size * 1.3, s * 9)} fill={w.color} fontWeight={800} textAnchor={w.align === 'center' ? 'middle' : w.align === 'right' ? 'end' : 'start'}>{w.text}</text>)}
         {t && !t.hidden && (
           <g className="cx-turtle-body" style={{ transform: `translate(${t.x}px, ${-t.y}px) rotate(${-t.angle}deg) scale(${s * 1.15})` }}>
             <ellipse cx="-6" cy="-7" rx="4" ry="2.6" transform="rotate(-35 -6 -7)" /><ellipse cx="-6" cy="7" rx="4" ry="2.6" transform="rotate(35 -6 7)" />

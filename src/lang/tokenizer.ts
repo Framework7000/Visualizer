@@ -66,6 +66,7 @@ export function tokenizeLine(text: string): Token[] {
     if (isDigit(ch) || (ch === '.' && isDigit(text[i + 1] ?? ''))) {
       const m = /^(\d[\d_]*)?(\.\d*)?/.exec(text.slice(i))!
       i += m[0].length
+      if (/^([eE][+-]?\d|[jJ]\b|[xXbBoO][\da-fA-F])/.test(text.slice(i))) throw new UnsupportedSyntax('This kind of number')
       if (isNameStart(text[i] ?? '')) throw new TokenizeError(`A name cannot start with a number ("${m[0]}${text[i]}…").`)
       tokens.push({ type: 'num', value: m[0].replace(/_/g, ''), col })
       continue
@@ -81,6 +82,7 @@ export function tokenizeLine(text: string): Token[] {
       while (i < n && text[i] !== quote) {
         if (text[i] === '\\' && i + 1 < n) {
           const next = text[i + 1]
+          if (!'nt\\\'"'.includes(next)) throw new UnsupportedSyntax(`The text code \\${next}`)
           str += next === 'n' ? '\n' : next === 't' ? '\t' : next
           i += 2
         } else {

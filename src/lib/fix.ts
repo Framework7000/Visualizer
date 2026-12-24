@@ -125,22 +125,23 @@ function trimmed(line: string): string[] {
 
 const near = (a: string, b: string) => distance(a.trim(), b.trim()) / Math.max(a.trim().length, b.trim().length, 1)
 
-/** Returns working code and the first line that changed, or null when nothing helped. `good` = versions that worked before. */
-export function fixCode(source: string, test: Test, good: string[] = [], java = false): { code: string; line: number } | null {
+type Fixed = { code: string; line: number } | null
+// Asks for each idea to be tried (yield) and goes on from what happened.
+function* repair(source: string, good: string[], java: boolean, patience: number): Generator<string, Fixed, Outcome> {
   let tries = 0
   const started = Date.now()
-  const tryIt = (code: string) => { tries++; return test(code) }
-  const spent = () => tries > 700 || Date.now() - started > 1500
+  const tryIt = function* (code: string): Generator<string, Outcome, Outcome> { tries++; return yield code }
+  const spent = () => tries > 700 || Date.now() - started > patience
   let code = source.replace(/\t/g, '    ')
-  let now = tryIt(code)
+  let now = yield* tryIt(code)
   for (let round = 0; round < 8 && now.error && !spent(); round++) {
     const lines = code.split('\n')
     const bad = Math.min(lines.length, Math.max(1, now.line ?? 1)) - 1
     let best: { code: string; out: Outcome } | null = null
     let other: { code: string; out: Outcome } | null = null // the first idea that at least cleared this mistake
-    const attempt = (next: string): boolean => {
+    const attempt = function* (next: string): Generator<string, boolean, Outcome> {
       if (next === code || spent()) return false
-      const out = tryIt(next)
+      const out = yield* tryIt(next)
       if (out.unsupported) return false
       if (!out.error) { best = { code: next, out }; return true }
       if (!other && out.line !== null && out.line < bad + 1) other = { code: next, out }
@@ -151,30 +152,31 @@ export function fixCode(source: string, test: Test, good: string[] = [], java = 
     const prev = lines.slice(0, bad).map((l, i) => [l, i] as const).reverse().find(([l]) => l.trim())?.[1]
     const spots = [bad, ...(prev === undefined ? [] : [prev])]
     const old = good.map((g) => g.split('\n')).filter((g) => g.length === lines.length)
-    const search = (): void => {
+    const search = function* (): Generator<string, void, Outcome> {
       // Extra letters typed into a line that used to work
-      for (const g of old) if (near(g[bad], lines[bad]) < 0.2 && attempt(swap(bad, g[bad]))) return
+      for (const g of old) if (near(g[bad], lines[bad]) < 0.2 && (yield* attempt(swap(bad, g[bad])))) return
       // Lines that should sit under a "for" or an "if"
       if (!java && /:\s*$/.test(lines[bad]) && bad + 1 < lines.length && padOf(lines[bad + 1]).length <= padOf(lines[bad]).length) {
-        for (const n of [1, lines.length - bad - 1, 2, 3]) if (attempt(lines.map((l, k) => (k > bad && k <= bad + n && l.trim() ? '    ' + l : l)).join('\n'))) return
+        for (const n of [1, lines.length - bad - 1, 2, 3]) if ((yield* attempt(lines.map((l, k) => (k > bad && k <= bad + n && l.trim() ? '    ' + l : l)).join('\n')))) return
       }
-      for (const i of spots) for (const x of ideas(lines[i], i, lines, java)) if (attempt(swap(i, x))) return
-      if (!java) for (const x of moved(lines[bad], bad, lines)) if (attempt(swap(bad, x))) return
-      if (java) for (const n of [1, 2]) if (attempt(code.trimEnd() + '\n}'.repeat(n))) return
+      for (const i of spots) for (const x of ideas(lines[i], i, lines, java)) if ((yield* attempt(swap(i, x)))) return
+      if (!java) for (const x of moved(lines[bad], bad, lines)) if ((yield* attempt(swap(bad, x)))) return
+      if (java) for (const n of [1, 2]) if ((yield* attempt(code.trimEnd() + '\n}'.repeat(n)))) return
       if (best) return
-      if (!java) for (const x of ideas(lines[bad], bad, lines, java).slice(0, 12)) for (const y of moved(x, bad, lines)) if (attempt(swap(bad, y))) return
-      if (!java && /:\s*$/.test(lines[bad]) && attempt([...lines.slice(0, bad + 1), `${padOf(lines[bad])}    pass`, ...lines.slice(bad + 1)].join('\n'))) return
-      for (const g of old) if (near(g[bad], lines[bad]) < 0.75 && attempt(swap(bad, g[bad]))) return
-      for (const x of trimmed(lines[bad])) if (attempt(swap(bad, x)) || (java && attempt(swap(bad, `${x};`)))) return
+      if (!java) for (const x of ideas(lines[bad], bad, lines, java).slice(0, 12)) for (const y of moved(x, bad, lines)) if ((yield* attempt(swap(bad, y)))) return
+      if (!java && /:\s*$/.test(lines[bad]) && (yield* attempt([...lines.slice(0, bad + 1), `${padOf(lines[bad])}    pass`, ...lines.slice(bad + 1)].join('\n')))) return
+      for (const g of old) if (near(g[bad], lines[bad]) < 0.75 && (yield* attempt(swap(bad, g[bad])))) return
+      for (const x of trimmed(lines[bad])) if ((yield* attempt(swap(bad, x))) || (java && (yield* attempt(swap(bad, `${x};`))))) return
     }
-    search()
+    yield* search()
     const found = (best ?? other) as { code: string; out: Outcome } | null
     if (!found) break
     code = found.code
     now = found.out
   }
   if (now.error) {
-    const back = good.find((g) => !test(g).error)
+    let back: string | undefined
+    for (const g of good) if (!(yield g).error) { back = g; break }
     if (!back) return null
     code = back
   }
@@ -182,4 +184,19 @@ export function fixCode(source: string, test: Test, good: string[] = [], java = 
   const a = source.split('\n'), b = code.split('\n')
   const at = b.findIndex((l, i) => l !== a[i])
   return { code, line: (at < 0 ? b.length - 1 : at) + 1 }
+}
+
+/** Returns working code and the first line that changed, or null when nothing helped. `good` = versions that worked before. */
+export function fixCode(source: string, test: Test, good: string[] = [], java = false): Fixed {
+  const work = repair(source, good, java, 1500)
+  let step = work.next()
+  while (!step.done) step = work.next(test(step.value))
+  return step.value
+}
+// The same, for programs that only real Python can try.
+export async function fixLive(source: string, test: (code: string) => Promise<Outcome>, good: string[] = []): Promise<Fixed> {
+  const work = repair(source, good, false, 6000)
+  let step = work.next()
+  while (!step.done) step = work.next(await test(step.value))
+  return step.value
 }

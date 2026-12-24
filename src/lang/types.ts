@@ -4,7 +4,18 @@
 // young learners: variables, numbers, strings, lists, print, if/elif/else,
 // while and for loops, and a handful of built-in helpers.
 
-export type Value = number | string | boolean | null | Value[] | DictValue
+export type Value = number | string | boolean | null | Value[] | DictValue | ObjValue
+
+// Anything else real Python can make: dates, fractions, huge numbers, tables of data.
+export interface ObjValue {
+  __kind__: 'obj'
+  typeName: string
+  text: string
+  table?: { cols: string[]; rows: string[][]; more: number }
+}
+
+// The learner's own objects, and which ones they point to.
+export type Heap = Record<string, { typeName: string; entries: [string, Value | { ref: number; typeName: string }][] }>
 
 // A Python dict, kept structured so the UI can show key → value chips.
 export interface DictValue {
@@ -12,10 +23,15 @@ export interface DictValue {
   entries: [string, Value][]
   keys?: Value[] // original (unformatted) keys, used by the Learn engine
   typeName?: string // set for class instances, e.g. "Dog"
+  id?: number // which object this is, for class instances
 }
 
 export function isDict(v: Value): v is DictValue {
   return typeof v === 'object' && v !== null && !Array.isArray(v) && (v as DictValue).__kind__ === 'dict'
+}
+
+export function isObj(v: Value | undefined): v is ObjValue {
+  return typeof v === 'object' && v !== null && !Array.isArray(v) && (v as ObjValue).__kind__ === 'obj'
 }
 
 // A single access to a list element during a step. Used to highlight
@@ -45,6 +61,8 @@ export interface TurtleState {
   color: string
   lines: TurtleLine[]
   fills?: { points: [number, number][]; color: string }[]
+  words?: { x: number; y: number; text: string; color: string; size: number; align: string }[]
+  paper?: string // background color
   hidden?: boolean
 }
 
@@ -65,6 +83,8 @@ export interface Frame {
   check?: { text: string; ok: boolean } // a rule with its real values filled in, e.g. "8 > 1"
   decimals?: string[] // variables holding a decimal number, like 87.0
   loop?: { round: number; total: number; over?: string; item?: string } // which trip around a for-loop this is
+  heap?: Heap // linked objects: lists, trees and maps made from the learner's own classes
+  ask?: string // the program is waiting for an answer to this question
 }
 
 // A single call in the recursion tree (built from call/return trace events).
@@ -87,6 +107,8 @@ export type StepKind =
   | 'update'
   | 'call'
   | 'return'
+  | 'oops'
+  | 'ask'
   | 'done'
 
 export interface RunResult {
