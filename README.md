@@ -1,10 +1,17 @@
-# Visualizer - Interactive Code Execution Platform
+# CodeNext by GradeNext
 
-Visualizer is a web-based learning environment designed for students in grades 2 to 8. It allows learners to write real Python code on one side and watch its execution step-by-step like a video on the other side. Memory variables appear as visual boxes, array operations render as dynamic bar charts, and code execution is narrated in plain language.
+Write real Python and watch every line run.
+
+**[Try it live: codenext.gradenext.com](https://codenext.gradenext.com)**
+
+[![Bubble sort running one line at a time in CodeNext](docs/codenext.webp)](https://codenext.gradenext.com)
+
+
+CodeNext is a web-based learning environment designed for students in grades 2 to 8. It allows learners to write real Python code on one side and watch its execution step-by-step like a video on the other side. Memory variables appear as visual boxes, array operations render as dynamic bar charts, and code execution is narrated in plain language.
 
 ## Overview
 
-Traditional coding environments show only the final output of a script, leaving the intermediate execution state invisible. Visualizer solves this by recording program state at every line of execution, allowing students to play, pause, rewind, and scrub through their code frame-by-frame.
+Traditional coding environments show only the final output of a script, leaving the intermediate execution state invisible. CodeNext solves this by recording program state at every line of execution, allowing students to play, pause, rewind, and scrub through their code frame-by-frame.
 
 The project features two distinct learning environments:
 
