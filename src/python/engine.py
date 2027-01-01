@@ -26,6 +26,7 @@ class Now:
     slept = 0.0
     started = 0.0
     full = False
+    epoch = None  # how a library tells about its training
     whole = []  # names holding a decimal like 87.0
 
 
@@ -938,6 +939,63 @@ WINDOWS = {name: why for why, names in {
 INSTEAD = {'PyQt5': 'tkinter', 'PyQt6': 'tkinter', 'PySide6': 'tkinter', 'PySide2': 'tkinter', 'kivy': 'tkinter', 'wx': 'tkinter', 'arcade': 'pygame', 'pyglet': 'pygame', 'ursina': 'pygame', 'django': 'flask', 'mysql': 'sqlite3', 'psycopg2': 'sqlite3', 'pyspark': 'pandas', 'easyocr': 'cv2', 'flair': 'spacy', 'stanza': 'spacy'}
 
 
+# ---- Long programs: the first rounds of a loop in full, then bigger and bigger jumps ----
+LEARNS = re.compile(r'^\s*(?:import|from)\s+(?:torch|tensorflow|keras|jax|sklearn|xgboost|lightgbm|gensim|transformers|pytorch_lightning|lightning|gymnasium|gym|stable_baselines3|optuna|cv2|scipy)\b', re.M)
+WATCH = re.compile(r'loss|err|cost|acc|score|reward|mse|mae', re.I)
+
+
+def loops_of(tree):
+    """{header line: (last line, how many rounds if that can be known)}"""
+    out = {}
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.For, ast.While, ast.AsyncFor)):
+            much = None
+            if isinstance(n, ast.For):
+                it = n.iter
+                while isinstance(it, ast.Call) and getattr(it.func, 'id', getattr(it.func, 'attr', '')) in ('tqdm', 'trange', 'enumerate') and it.args and isinstance(it.args[0], ast.Call):
+                    it = it.args[0]
+                if isinstance(it, ast.Call) and getattr(it.func, 'id', '') in ('range', 'trange') and len(it.args) in (1, 2):
+                    much = it.args
+            out[n.lineno] = (max(n.end_lineno, n.lineno), much)
+    return out
+
+
+def _count(much, scope):
+    def one(a):
+        v = a.value if isinstance(a, ast.Constant) else scope.get(a.id) if isinstance(a, ast.Name) else one(a.left) + one(a.right) if isinstance(a, ast.BinOp) and isinstance(a.op, ast.Add) else None
+        return v if type(v) is int else None
+    try:
+        v = [one(a) for a in much]
+        return v[0] if len(v) == 1 else v[1] - v[0]
+    except Exception:
+        return None
+
+
+def marks(scope):
+    """The numbers worth watching while something learns: the loss, the score."""
+    out = {}
+    for k in list(scope):
+        if WATCH.search(k) and not k.startswith('_') and len(out) < 3:
+            v = scope[k]
+            try:
+                if callable(v) or isinstance(v, (str, list, dict, tuple, bool)) or getattr(v, 'size', 1) != 1 and not callable(getattr(v, 'numel', None)):
+                    continue
+                v = float(v)
+                if v == v and abs(v) < 1e9:
+                    out[k] = float('%.5g' % v)
+            except Exception:
+                pass
+    return out
+
+
+def code_in(code):
+    """This piece of the program and every piece inside it."""
+    yield code
+    for c in code.co_consts:
+        if isinstance(c, types.CodeType):
+            yield from code_in(c)
+
+
 # ---- Running -----------------------------------------------------------------------
 def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     """Runs a program and notes every step. presses: what the person did in its window so far."""
@@ -979,7 +1037,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     Now.started = started = _real['monotonic']()
     clock = _real['monotonic']
 
-    starts = {}
+    starts, loops = {}, {}
     seen = {}  # frame -> last line noted there
 
     def names(frame):
@@ -1026,55 +1084,219 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
             if clock() - started > limit or buf.tell() > 300000:
                 raise Stop()
 
-    def fast(frame, event, arg):
-        if frame.f_code.co_filename != FILE:
-            return None
-        if event == 'line':
-            tick()
-        return fast
+    # Which steps to show. "turns" counts the rounds of every loop that is going on.
+    full = 90 if LEARNS.search(src) else 600
+    cut = [False]  # some steps were left out
+    turns, was_at, hidden, said = {}, {}, [], [0, 0]  # hidden: function calls inside rounds that are jumped over
 
-    def tracer(frame, event, arg):
-        code = frame.f_code
-        if code.co_filename != FILE:
-            return None
-        if Now.full:
-            return fast(frame, event, arg)
-        name = code.co_name
-        if name != '<module>' and (name.startswith('<') or not code.co_flags & 1):
-            return None  # lambdas and class bodies run as one step
-        tick()
-        if event == 'call' and name != '<module>':
-            if len(nodes) < 400:
-                args = code.co_varnames[:code.co_argcount]
-                label = name + '(' + ', '.join(arg_text(frame.f_locals.get(a)) for a in args if a not in ('self', 'cls')) + ')'
-                nodes.append({'id': len(nodes), 'parent': active[-1] if active else -1, 'label': label,
-                              'depth': len(active), 'born': len(events), 'dead': -1})
-                active.append(len(nodes) - 1)
+    def weigh(frame, line):
+        """(rounds beyond the first, the loop to report, its round) for this line."""
+        fid, before = id(frame), was_at.get(id(frame), 0)
+        was_at[fid] = line
+        mine = turns.get(fid)
+        if mine is None:
+            mine = turns[fid] = {}
+        for h in [h for h in mine if not h <= line <= loops[h][0]]:  # a loop is over; if rounds were jumped over, its last one is shown
+            n, shown, past = mine.pop(h)
+            n -= before == h
+            if n >= 3 and n > shown and not shy and sum(t[0] - 1 for t in mine.values()) <= 1:
+                jump(frame, h, n, past=past)
+        if line in loops:
+            if line in mine and line <= before <= loops[line][0]:
+                mine[line][0] += 1
             else:
-                active.append(-1)
-            record('call', frame)
-        elif event == 'line':
-            line = frame.f_lineno
-            was = seen.get(id(frame))
-            seen[id(frame)] = line
-            # A statement written over several lines is one step.
-            if was is not None and was != line and starts.get(was, was) == starts.get(line, line):
-                return tracer
-            record('line', frame)
-            if events and events[-1]['fid'] == id(frame) and line < INNER:
-                events[-1]['line'] = starts.get(line, line)
-        elif event == 'exception':
-            kind, e, tb = arg
-            if tb is not None and tb.tb_next is None and not issubclass(kind, (Ask, Stop, StopIteration, StopAsyncIteration, GeneratorExit)):
-                record('exc', frame, (kind.__name__ + ': ' + str(e)).strip(': ')[:200])
-        elif event == 'return':
-            record('return', frame, arg)
-            seen.pop(id(frame), None)
-            if name != '<module>' and active:
-                node = active.pop()
-                if node >= 0:
-                    nodes[node]['dead'] = len(events)
-        return tracer
+                mine[line] = [1, 0, []]
+            if mine[line][0] in (2, 3) and len(mine[line][2]) < 2:  # the rounds shown in full belong in the curve too
+                mine[line][2].append([mine[line][0] - 1, marks({**g, **frame.f_locals})])
+        return sum(t[0] - 1 for t in mine.values())
+
+    def jump(frame, header, n, scores=None, total=None, past=()):
+        d = {**g, **frame.f_locals}
+        if loops.get(header, (0, None))[1] and total is None:
+            total = _count(loops[header][1], d)
+        record('jump', frame)
+        if events and events[-1]['k'] == 'jump':
+            events[-1].update(line=header, round=n, total=total, marks=marks(d) if scores is None else scores, past=[p for p in past if p], keep=True)
+
+    def skipped(frame, line):
+        """True when this line belongs to a round that is jumped over."""
+        if hidden:
+            return True
+        extra = weigh(frame, line)
+        told = buf.tell()
+        printed, said[0] = told != said[0], told
+        if extra <= 1:
+            return False
+        if shy:
+            return True
+        mine = turns[id(frame)]
+        if line in mine:
+            n, t = mine[line][0] - 1, mine[line]
+            if n >= 3 and n > t[1] and (n <= 12 or n >= t[1] * 1.22 or printed and said[1] < 60) and all(mine[h][0] == 1 for h in mine if h < line):
+                said[1] += printed
+                t[1] = n
+                jump(frame, line, n, past=t[2])
+                t[2] = [0, 0]
+        elif printed and said[1] < 60:
+            h = next(h for h in mine if mine[h][0] > 1)
+            said[1] += 1
+            mine[h][1] = mine[h][0]
+            jump(frame, h, mine[h][0], past=mine[h][2])
+            mine[h][2] = [0, 0]
+        return True
+
+    def on_call(frame):
+        keep_it = not (Now.full or hidden or shy or any(sum(t[0] - 1 for t in turns.get(id(f), {}).values()) > 1 for f in callers(frame)))
+        if not keep_it and (Now.full or hidden or len(events) >= full):
+            cut[0] = True
+            hidden.append(id(frame))
+            return
+        name = frame.f_code.co_name
+        if len(nodes) < 400:
+            code = frame.f_code
+            args = code.co_varnames[:code.co_argcount]
+            label = name + '(' + ', '.join(arg_text(frame.f_locals.get(a)) for a in args if a not in ('self', 'cls')) + ')'
+            nodes.append({'id': len(nodes), 'parent': active[-1] if active else -1, 'label': label,
+                          'depth': len(active), 'born': len(events), 'dead': -1, 'keep': keep_it})
+            active.append(len(nodes) - 1)
+        else:
+            active.append(-1)
+        if not keep_it:
+            shy.append(id(frame))
+        note('call', frame, None, keep_it)
+
+    def callers(frame):
+        f = frame.f_back
+        while f is not None:
+            if f.f_code.co_filename == FILE:
+                yield f
+            f = f.f_back
+
+    shy = []  # calls that are shown only when the whole program turns out to be short
+
+    def note(kind, frame, value=None, keep_it=True):
+        n = len(events)
+        record(kind, frame, value)
+        if len(events) > n:
+            events[-1]['keep'] = keep_it
+
+    def on_line(frame, line):
+        tick()
+        if Now.full or hidden:
+            return
+        fid = id(frame)
+        was = seen.get(fid)
+        seen[fid] = line
+        # A statement written over several lines is one step.
+        if was is not None and was != line and starts.get(was, was) == starts.get(line, line):
+            return
+        at = line % INNER
+        skip = skipped(frame, starts.get(at, at)) or bool(shy)
+        if skip and len(events) >= full:
+            cut[0] = True
+            return
+        note('line', frame, None, not skip)
+        if events and events[-1]['fid'] == fid and events[-1]['k'] == 'line' and line < INNER:
+            events[-1]['line'] = starts.get(line, line)
+
+    def on_return(frame, value):
+        fid = id(frame)
+        seen.pop(fid, None)
+        if hidden:
+            if hidden[-1] == fid:
+                hidden.pop()
+            return
+        if not shy and turns.get(fid):
+            weigh(frame, 10 ** 6)
+        turns.pop(fid, None)
+        was_at.pop(fid, None)
+        note('return', frame, value, not shy)
+        if shy and shy[-1] == fid:
+            shy.pop()
+        if frame.f_code.co_name != '<module>' and active:
+            node = active.pop()
+            if node >= 0:
+                nodes[node]['dead'] = len(events)
+
+    def on_raise(frame, e):
+        tb = e.__traceback__
+        if tb is not None and tb.tb_next is None and not isinstance(e, (Ask, Stop, StopIteration, StopAsyncIteration, GeneratorExit)):
+            note('exc', frame, (type(e).__name__ + ': ' + str(e)).strip(': ')[:200], not hidden and not shy)
+
+    # Python tells us only about the program's own lines, so its libraries run at full speed.
+    watch, me, E = sys.monitoring, 3, sys.monitoring.events
+    here = lambda: sys._getframe(2)
+    steps = {}  # code -> {place: line}
+
+    def go_line(code, line):
+        (on_line if showing[0] else tick_only)(here(), line)
+
+    def tick_only(frame, line):
+        tick()
+
+    def go_jump(code, place, to):  # "while True: pass" stays on one line
+        if to <= place:
+            where = steps.get(code)
+            if where is None:
+                where = steps[code] = [(a, b, n) for a, b, n in code.co_lines() if n]
+            a = next((n for x, y, n in where if x <= place < y), 0)
+            if a == next((n for x, y, n in where if x <= to < y), -1):
+                if a % INNER in loops:
+                    go_line_at(here(), a)
+                else:
+                    tick()
+
+    def go_line_at(frame, line):
+        (on_line if showing[0] else tick_only)(frame, line)
+
+    def go_start(code, place):
+        if showing[0] and code.co_name != '<module>':
+            tick()
+            on_call(here())
+
+    def go_return(code, place, value):
+        if showing[0]:
+            on_return(here(), value)
+
+    def go_unwind(code, place, e):
+        if showing[0] and code in pieces:
+            on_return(here(), None)
+
+    def go_raise(code, place, e):
+        if showing[0] and code in pieces:
+            on_raise(here(), e)
+
+    showing, pieces = [True], set()
+
+    def listen(code):
+        with contextlib.suppress(ValueError):
+            watch.use_tool_id(me, 'codenext')
+        for ev, f in ((E.LINE, go_line), (E.JUMP, go_jump), (E.PY_START, go_start), (E.PY_RESUME, go_start), (E.PY_RETURN, go_return), (E.PY_YIELD, go_return), (E.PY_UNWIND, go_unwind), (E.RAISE, go_raise)):
+            watch.register_callback(me, ev, f)
+        for c in code_in(code):
+            if c.co_name == '<module>' or not c.co_name.startswith('<') and c.co_flags & 1:
+                pieces.add(c)
+                watch.set_local_events(me, c, E.LINE | E.JUMP | E.PY_START | E.PY_RESUME | E.PY_RETURN | E.PY_YIELD)
+        watch.set_events(me, E.RAISE | E.PY_UNWIND)
+
+    def deaf():
+        with contextlib.suppress(ValueError):
+            watch.set_events(me, 0)
+            for c in pieces:
+                watch.set_local_events(me, c, 0)
+            watch.free_tool_id(me)
+
+    def epoch(n, total, scores):
+        """A library tells how its training is going."""
+        f = sys._getframe(1)
+        while f is not None and f.f_code.co_filename != FILE:
+            f = f.f_back
+        if f is not None and showing[0] and not Now.full and not hidden and not shy and (n <= 20 or n == total or n % max(1, total // 30) == 0):
+            line = f.f_lineno % INNER
+            jump(f, starts.get(line, line), n, {k: float('%.5g' % v) for k, v in scores.items()}, total)
+            if events:
+                events[-1]['lib'] = True
+    Now.epoch = epoch
 
     error, still, loop, policy = None, False, None, None
     before = {n: sys.modules.get(n) for n in ('__main__',)}
@@ -1085,10 +1307,11 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     os.makedirs(folder, exist_ok=True)
     try:
         if going:
-            starts, code = Live.starts, Live.code
+            starts, code, loops = Live.starts, Live.code, Live.loops
         else:
             warnings.simplefilter('ignore')
             tree = ast.parse(src, FILE)
+            loops = loops_of(tree)
             words = {name for _, name, how in unknown(tree) if how == 'call' and name in DRAWING}
             if words:  # forward(50) works without an import, and the turtle looks up like in the easy mode
                 turtle_module.setheading(90)
@@ -1131,7 +1354,8 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
             jobs = list(presses[Live.done:] if going else [None, *presses])
             for n, job in enumerate(jobs):
                 last = n == len(jobs) - 1
-                sys.settrace(tracer if last else fast)
+                showing[0] = last
+                listen(code)
                 try:
                     if job is None or Ui.again:
                         if job is not None:
@@ -1154,7 +1378,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
                     if last:
                         raise
                 finally:
-                    sys.settrace(None)
+                    deaf()
     except Stop as e:
         still = True
         if not buf.tell() and not Now.slept and Draw.state is None:
@@ -1170,7 +1394,8 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
             top = e.name.split('.')[0]
             error['text'] = WINDOWS[top] + ', so it cannot run in a web page.' + (' Try %s here.' % INSTEAD[top] if top in INSTEAD else '')
     finally:
-        sys.settrace(None)
+        deaf()
+        Now.epoch = None
         for n, m in before.items():
             sys.modules[n] = m
         sys.stdin, sys.argv = old[0], old[1]
@@ -1183,10 +1408,30 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     if Now.asked is not None:
         error = None
     if Ui.draw and not error and Now.asked is None:
-        Live.key, Live.done, Live.main, Live.buf, Live.starts, Live.code = key, len(presses), main, buf, starts, code
+        Live.key, Live.done, Live.main, Live.buf, Live.starts, Live.code, Live.loops = key, len(presses), main, buf, starts, code, loops
     Ui.dirty = True
     final = Ui.save()
     pictures = figures() if Now.asked is None else []
+    jumped = len(events) > full or cut[0]
+    if not jumped:  # short enough to show everything
+        chosen = [e for e in events if e['k'] != 'jump' or e.get('lib')]
+    else:
+        chosen = [e for e in events if e['keep']]
+    where, n = [], 0
+    kept = {id(e) for e in chosen}
+    for e in events:
+        where.append(n)
+        n += id(e) in kept
+    where.append(n)
+    new = {-1: -1}
+    for d in nodes:
+        if d.pop('keep') or not jumped:
+            new[d['id']] = len(new) - 1
+    nodes = [{**d, 'id': new[d['id']], 'parent': new.get(d['parent'], -1), 'born': where[d['born']], 'dead': where[d['dead']] if d['dead'] >= 0 else -1} for d in nodes if d['id'] in new]
+    for e in chosen:
+        e['node'] = new.get(e['node'], -1)
+        e.pop('keep', None)
+    events = chosen
     return json.dumps({'events': events, 'tree': nodes, 'output': buf.getvalue(), 'error': error, 'ask': Now.asked,
                        'truncated': Now.full, 'still': still, 'lines': Draw.lines, 'fills': Draw.fills, 'words': Draw.words,
                        'heaps': Heap.all, 'uis': Ui.all, 'ui': final, 'waits': bool(Ui.on) and not error, 'play': not error and Now.asked is None and ('pygame' in sys.modules and Ui.draw is not None and Ui.on is None or bool(getattr(getattr(sys.modules.get('tkinter'), '_All', None), 'timers', None))), 'images': pictures, 'source': src, 'wrong': wrong_lines(src)})

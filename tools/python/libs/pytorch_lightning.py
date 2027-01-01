@@ -1,5 +1,6 @@
 # needs: torch
 """Lightning, practice size: you write the steps, the Trainer runs them on our small torch."""
+import gn_fast
 import torch
 from torch import nn
 
@@ -73,7 +74,9 @@ class Trainer:
                         m.validation_step(b, i)
             if hasattr(m, 'on_train_epoch_end'):
                 m.on_train_epoch_end()
-            print('Epoch %d:' % e, self._say(m) or {'loss': round(r.item(), 4)})
+            now = self._say(m) or {'loss': round(r.item(), 4)}
+            print('Epoch %d:' % e, now)
+            gn_fast.tell(e + 1, self.n, now)
 
     def _check(self, m, d, step):
         m.eval()

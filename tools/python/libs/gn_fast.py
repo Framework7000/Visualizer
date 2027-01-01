@@ -113,3 +113,13 @@ def adam(p, g, s, a, b, lr, eps, t):
     g = _plain(g)
     core.adam(_at(p), _at(g), _at(s['m']), _at(s['v']), p.size, a, b, lr, eps, 1 - a ** t, 1 - b ** t)
     return True
+
+
+def tell(n, total, scores):
+    """Lets the page draw how the training is going."""
+    try:
+        from gn_engine import Now
+        if Now.epoch:
+            Now.epoch(n, total, scores)
+    except ImportError:
+        pass

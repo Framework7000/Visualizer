@@ -11,7 +11,7 @@ import FitBox from './FitBox'
 import { Links, Pegs } from './Links'
 import { Bars, Chips, Dict, Fork, Grid, Pointer, Shelves, shown, Tree, TurtleView, Vars } from './pieces'
 import { fitOutput, rowsOf } from './outputFit'
-import { Answer, Art, DataTable, Ink, Linked, planOf, Spotlight, trimArt } from './scenes'
+import { Answer, Art, DataTable, Ink, Learning, Linked, planOf, Spotlight, trimArt } from './scenes'
 import type { Look as AppLook } from '../python/ui'
 import { Look, looks } from './shapes'
 import { Playback } from './usePlayback'
@@ -199,6 +199,8 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
       })
   // Beside a window only the plain values are shown, so the window has the room.
   if (app) return plain.length > 0 ? <Vars items={plain.slice(0, 6)} before={prev?.vars ?? {}} decimals={frame.decimals} round={frame.loop} step={index} hot={hot} pointerColor={color} /> : <></>
+  const curve = frame.curve ?? (last && images.length === 0 ? [...frames].reverse().find((f) => f.curve)?.curve : undefined)
+  if (curve) return <Learning curve={curve} />
   if (nothing) {
     if (frame.output.length > 0) return <>{!!frame.stack?.length && <Calls stack={frame.stack} />}<Spotlight frames={frames} index={index} /></>
     if (frame.stack?.length) return <Calls stack={frame.stack} />

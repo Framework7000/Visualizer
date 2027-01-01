@@ -4,7 +4,7 @@
 
 import { plain as inWords } from '../lib/plain'
 import { formatValue, markAs } from '../lang/interpreter'
-import { Access, Frame, Heap, isDict, isObj, StepKind, TreeNode, TurtleLine, TurtleState, Value } from '../lang/types'
+import { Access, Curve, Frame, Heap, isDict, isObj, StepKind, TreeNode, TurtleLine, TurtleState, Value } from '../lang/types'
 import { bare, Terminal } from './terminal'
 import type { Look, Press } from './ui'
 
@@ -12,7 +12,7 @@ type Vars = Record<string, Value>
 type Pen = [number, number, number, number, number, boolean, string, number, boolean, number, string | null]
 
 export interface RawEvent {
-  k: 'line' | 'call' | 'return' | 'exc'
+  k: 'line' | 'call' | 'return' | 'exc' | 'jump'
   line: number
   inner: boolean // the part after the colon in "if x: do this"
   fid: number // which function call this belongs to
@@ -26,6 +26,11 @@ export interface RawEvent {
   ui: number
   slept: number // seconds waited so far
   whole: string[]
+  // a jump over many rounds of a loop
+  round?: number
+  total?: number | null
+  marks?: Record<string, number>
+  past?: [number, Record<string, number>][]
 }
 
 export interface RawTrace {
@@ -156,6 +161,7 @@ export function buildFrames(raw: RawTrace, source: string, press?: Press): { fra
     push({ ...events[0], stack: [] }, { ...events[0], vars: press ? events[0].vars : {} }, { note: press ? press.label ?? 'You clicked' : 'Ready! Press play to watch your code.', kind: 'start' })
   }
   const results = new Map<number, string>()
+  let curve: { line: number; points: Curve['points'] } | null = null
   events.forEach((ev, i) => {
     if (ev.k === 'return' && ev.node >= 0) results.set(ev.node, clip(formatValue(ev.val), 10))
     const paused = waiting.get(ev.fid)
@@ -164,7 +170,15 @@ export function buildFrames(raw: RawTrace, source: string, press?: Press): { fra
       finishLine(paused, ev)
     }
     frameAt[i] = frames.length
-    if (ev.k === 'call') {
+    if (ev.k === 'jump') {
+      const best = Object.entries(ev.marks ?? {})
+      const point = (at: number, m: Record<string, number>) => { if (Object.keys(m).length) curve!.points.push({ at, ...m }) }
+      if (!curve || curve.line !== ev.line || (curve.points[curve.points.length - 1]?.at ?? 0) >= (ev.round ?? 0)) curve = { line: ev.line, points: [] }
+      for (const [at, m] of ev.past ?? []) point(at, m)
+      point(ev.round ?? 0, ev.marks ?? {})
+      rounds.set(`${ev.fid}:${ev.line}`, ev.round ?? 0)
+      push(ev, ev, { note: `Round ${ev.round}${best.length ? `: ${best[0][0]} is ${best[0][1]}` : ''}`, kind: 'loop', changed: [], loop: { round: ev.round ?? 0, total: ev.total ?? 0 }, curve: curve.points.length > 1 || (ev.past === undefined && curve.points.length) ? { points: [...curve.points], total: ev.total ?? 0 } : undefined })
+    } else if (ev.k === 'call') {
       const label = raw.tree.find((n) => n.id === ev.node)?.label ?? `${ev.stack[ev.stack.length - 1]}()`
       push(ev, ev, { note: `Jump into ${label}`, kind: 'call', changed: [] })
     } else if (ev.k === 'line') {

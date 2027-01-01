@@ -3,7 +3,7 @@
 import { motion } from 'framer-motion'
 import { useMemo } from 'react'
 import { formatValue } from '../lang/interpreter'
-import { Frame, Heap, isDict, ObjValue, Value } from '../lang/types'
+import { Curve, Frame, Heap, isDict, ObjValue, Value } from '../lang/types'
 import { ansi, bare } from '../python/terminal'
 
 const clip = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1) + '…')
@@ -187,5 +187,29 @@ export function Answer({ onSend }: { onSend: (text: string) => void }) {
       <input name="a" autoFocus autoComplete="off" autoCapitalize="off" spellCheck={false} placeholder="Type your answer" aria-label="Your answer" />
       <button aria-label="Send" title="Send (Enter)"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 11.2h11.2L9.6 6.6l2-2L20 12l-8.400 7.4-2-2 4.600-4.600H3z" /></svg></button>
     </form>
+  )
+}
+
+// A program that learns: the loss goes down, the score goes up.
+const INKS = ['#FF6AC6', '#2DD4BF', '#FBBF24']
+export function Learning({ curve }: { curve: Curve }) {
+  const { points, total } = curve, now = points[points.length - 1]
+  const names = Object.keys(now).filter((k) => k !== 'at').slice(0, 3)
+  const W = 760, H = 250, far = Math.max(total, now.at, 2)
+  const x = (at: number) => 10 + ((at - 1) / (far - 1)) * (W - 20)
+  return (
+    <section className="cx-card cx-learning">
+      <header>{names.map((n, i) => <span key={n} style={{ '--c': INKS[i] } as React.CSSProperties}><b>{n.replace(/_/g, ' ')}</b><em>{formatValue(Number(now[n].toPrecision(4)))}</em></span>)}</header>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={names.map((n) => `${n} is ${now[n]}`).join(', ')}>
+        {[0.25, 0.5, 0.75].map((y) => <line key={y} x1="10" x2={W - 10} y1={H * y} y2={H * y} />)}
+        {names.map((n, i) => {
+          const all = points.map((p) => p[n]).filter((v) => v !== undefined), low = Math.min(0, ...all), high = Math.max(...all, low + 1e-9)
+          const y = (v: number) => H - 14 - ((v - low) / (high - low)) * (H - 34)
+          const spots = points.filter((p) => p[n] !== undefined).map((p) => [x(p.at), y(p[n])])
+          const d = 'M' + spots.map((s) => s.map((v) => v.toFixed(1)).join(' ')).join('L'), end = spots[spots.length - 1]
+          return <g key={n} style={{ color: INKS[i] }}>{i === 0 && spots.length > 1 && <path className="under" d={`${d}L${end[0].toFixed(1)} ${H}L${spots[0][0].toFixed(1)} ${H}Z`} />}<path d={d} /><circle cx={end[0]} cy={end[1]} r="7" /></g>
+        })}
+      </svg>
+    </section>
   )
 }

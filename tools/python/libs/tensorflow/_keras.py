@@ -3,6 +3,7 @@ import math
 import sys
 import types
 import numpy as np
+import gn_fast
 import torch
 from torch import nn, _core as C
 from torch.nn import functional as F
@@ -798,6 +799,7 @@ class Model(Layer):
             if verbose:
                 print('Epoch %d/%d' % (e + 1, epochs))
                 print('%d/%d - %s' % (steps, steps, ' - '.join('%s: %.4f' % i for i in logs.items())))
+            gn_fast.tell(e + 1, epochs, {a: b for a, b in logs.items() if not a.startswith('val_')})
             for c in cbs:
                 c.on_epoch_end(e, logs)
             if self.stop_training:

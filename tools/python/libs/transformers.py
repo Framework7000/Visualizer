@@ -1,6 +1,7 @@
 # needs: gn_ai numpy torch
 """transformers, practice size: small rules stand in for the big models, with the same shapes of answers."""
 import re
+import gn_fast
 import numpy as np
 import torch
 from gn_ai import Obj, answer, feeling, short, tell, vector
@@ -213,6 +214,7 @@ class Trainer:
                 opt.step()
                 step += 1
             print({'loss': round(loss.item(), 4), 'epoch': e + 1.0})
+            gn_fast.tell(e + 1, int(self.args.get('num_train_epochs', 3)), {'loss': loss.item()})
         return Obj(global_step=step, training_loss=loss.item())
 
     def evaluate(self, *a, **k):
