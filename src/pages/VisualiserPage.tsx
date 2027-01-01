@@ -6,6 +6,7 @@ import Picker, { Choice } from '../components/Picker'
 import { OutputMark } from '../components/RunIcons'
 import Bolt from '../components/Bolt'
 import Divider from '../components/Divider'
+import Shortcuts from '../components/Shortcuts'
 import { EXAMPLES } from '../lang/examples'
 import { run } from '../lang/interpreter'
 import { bare } from '../python/terminal'
@@ -335,6 +336,20 @@ export default function VisualiserPage() {
     setToast('Saved to your Files')
   }
 
+  // Ctrl+A on this page means the program, never the whole page.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || el.closest('input, textarea, [contenteditable=true]')) return
+      const key = e.key.toLowerCase()
+      if (key === 'a') { e.preventDefault(); setPane('code'); editor.current?.selectAll() }
+      else if (key === 's') { e.preventDefault(); setNaming(title) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [title])
+  const [keys, setKeys] = useState(false)
+
   const frame = shownRun.frames[playback.index]
   const fresh = shownRun.code === code
   const line = fresh && playback.index > 0 ? frame?.line ?? 0 : 0
@@ -381,6 +396,7 @@ export default function VisualiserPage() {
         </div>
         {lesson && <p className="cx-idea"><b>{lesson.idea}</b><span>{lesson.ref}</span></p>}
         <div className="cx-tools-right">
+          <button className="cx-text-btn cx-keys-btn" onClick={() => setKeys(true)}><Icon name="keys" size={17} />Shortcuts</button>
           <button className="cx-text-btn" onClick={() => setNaming(title)}><Icon name="save" size={17} />Save</button>
           <button className="cx-text-btn" onClick={share}><Icon name="share" size={17} />Share</button>
         </div>
@@ -392,7 +408,7 @@ export default function VisualiserPage() {
       <div className="cx-window">
       <div className={`cx-body show-${pane}`}>
         <section className="cx-left">
-          <Editor ref={editor} java={mode === 'java'} code={code} onChange={edit} onRun={runNow} activeLine={line} errorLine={error ? shownRun.errorLine : null} wrong={others} mended={mended} />
+          <Editor ref={editor} java={mode === 'java'} code={code} onChange={edit} onRun={runNow} onSave={() => setNaming(title)} activeLine={line} errorLine={error ? shownRun.errorLine : null} wrong={others} mended={mended} />
           {error && <div className="cx-error" role="alert"><p><b>{wrongLine}</b><span>{why}</span>{others.length > 0 && <small>Also wrong: line {others.join(', ')}</small>}</p><Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label /></div>}
           {!error && before !== null && mended && <div className="cx-error good" role="status"><p><b>{said}</b></p><button onClick={undoFix}>Undo</button></div>}
           <Blocks java={mode === 'java'} onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
@@ -413,6 +429,7 @@ export default function VisualiserPage() {
         </section>
       </div>
       </div>
+      {keys && <Shortcuts onClose={() => setKeys(false)} />}
       {naming !== null && (
         <div className="cx-find-back" onClick={() => setNaming(null)}>
           <form className="cx-find cx-name" role="dialog" aria-label="Save program" onSubmit={save} onClick={(e) => e.stopPropagation()}>

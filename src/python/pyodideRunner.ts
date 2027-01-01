@@ -4,6 +4,7 @@
 import { Frame, TreeNode } from '../lang/types'
 import { buildFrames, RawTrace } from './buildFrames'
 import type { Pyodide } from './engine'
+import type { Look, Press } from './ui'
 
 export interface PyRunResult {
   frames: Frame[] // step-by-step trace, for the animated visualiser
@@ -13,14 +14,17 @@ export interface PyRunResult {
   error: string | null
   errorLine: number | null
   truncated: boolean // only the first part was recorded
+  ui?: Look // the window, web page or game of this program
+  waits?: boolean // it listens for clicks
   broken?: boolean // Python itself did not start
   ask: string | null // the question of an input() that still needs an answer
   wrong: Mistake[] // every line that cannot work, not only the first
 }
 export interface Mistake { line: number | null; text: string }
 
-export interface RunOptions { answers?: string[]; seed?: number; onStatus?: (msg: string) => void }
+export interface RunOptions { answers?: string[]; seed?: number; presses?: Press[]; onStatus?: (msg: string) => void }
 
+const HEAVY = /\b(sklearn|torch|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium)\b/
 const LOAD_ERROR = 'Python could not start. Check the internet and press Run again.'
 const STUCK = 'This program was too heavy, so we stopped it. Try smaller numbers.'
 const none: PyRunResult = { frames: [], tree: [], output: '', images: [], error: null, errorLine: null, truncated: false, ask: null, wrong: [] }
@@ -48,7 +52,7 @@ function hire(): Worker {
     else {
       window.clearTimeout(job.timer)
       jobs.delete(m.id)
-      if (m.failed !== undefined) job.no(new Error(m.failed))
+      if (m.failed !== undefined) { job.no(new Error(m.failed)); fire(new Error(LOAD_ERROR)) } // Python itself broke: the next program gets a new one
       else job.ok(m.done ?? '')
     }
   }
@@ -67,7 +71,7 @@ function send(what: 'start' | 'run' | 'check' | 'try', code: string, o: RunOptio
   return new Promise((ok, no) => {
     const id = ++count
     jobs.set(id, { ok, no, say: o.onStatus, limit })
-    hire().postMessage({ id, do: what, base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1 })
+    hire().postMessage({ id, do: what, base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, presses: o.presses ?? [] })
   })
 }
 
@@ -76,7 +80,7 @@ let here: Promise<Pyodide> | null = null
 async function direct(what: 'run' | 'check' | 'try', code: string, o: RunOptions): Promise<string> {
   const e = await import('./engine')
   const py = await (here ??= e.boot(''))
-  return what === 'run' ? e.runIn(py, code, o.answers ?? [], o.seed ?? 1, o.onStatus) : what === 'try' ? e.tryIn(py, code) : e.checkIn(py, code)
+  return what === 'run' ? e.runIn(py, code, o.answers ?? [], o.seed ?? 1, o.onStatus, o.presses) : what === 'try' ? e.tryIn(py, code) : e.checkIn(py, code)
 }
 const alone = () => typeof Worker === 'undefined'
 
@@ -85,10 +89,10 @@ export const wakePython = () => { if (!alone()) void send('start', '').catch(() 
 
 export async function runPython(code: string, options: RunOptions = {}): Promise<PyRunResult> {
   try {
-    const raw = JSON.parse(await (alone() ? direct('run', code, options) : send('run', code, options))) as RawTrace
+    const raw = JSON.parse(await (alone() ? direct('run', code, options) : send('run', code, options, HEAVY.test(code) ? 120000 : 30000))) as RawTrace
     ready = true
-    const { frames, tree } = buildFrames(raw, raw.source)
-    return { frames, tree, images: raw.images, output: raw.output, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, wrong: raw.error ? raw.wrong ?? [] : [] }
+    const { frames, tree } = buildFrames(raw, raw.source, options.presses?.at(-1))
+    return { frames, tree, images: raw.images, output: raw.output, ui: raw.ui >= 0 ? JSON.parse(raw.uis[raw.ui]) as Look : undefined, waits: raw.waits, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, wrong: raw.error ? raw.wrong ?? [] : [] }
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e)
     return { ...none, broken: text !== STUCK, error: /^(stopped|This program)/.test(text) ? text : LOAD_ERROR }

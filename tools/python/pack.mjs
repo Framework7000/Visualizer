@@ -14,7 +14,9 @@ const ROOT = path.resolve(import.meta.dirname, '../..')
 const OUT = path.join(ROOT, 'public/py')
 const CACHE = path.join(ROOT, 'node_modules/.cache/python')
 const STAMP = path.join(OUT, 'stamp.txt')
-const mark = createHash('sha1').update(fs.readFileSync(import.meta.filename)).digest('hex')
+const seen = createHash('sha1').update(fs.readFileSync(import.meta.filename))
+for (const d of ['tools/python/libs', 'tools/python/names.json']) if (fs.existsSync(path.join(ROOT, d))) for (const f of fs.statSync(path.join(ROOT, d)).isDirectory() ? fs.readdirSync(path.join(ROOT, d), { recursive: true }).sort() : ['']) { const p = path.join(ROOT, d, String(f)); if (fs.statSync(p).isFile() && !/pycache/.test(p)) seen.update(fs.readFileSync(p)) }
+const mark = seen.digest('hex')
 if (fs.existsSync(STAMP) && fs.readFileSync(STAMP, 'utf8') === mark && !process.argv.includes('--force')) process.exit(0)
 
 fs.mkdirSync(CACHE, { recursive: true })
@@ -52,25 +54,34 @@ function unzip(b) {
 
 const SKIP = /(^|\/)(tests?|testing\/tests|_pyinstaller|sphinxext|web_backend|include|benchmarks)\/|\.(pyi|h|c|pyx|pxd|f90|afm|pdf|svg|gif|jpg|eps|html|js|css|lua|npz|gz|in|build|cmake|a|exe)$|(^|\/)(conftest\.py|.*\.typed)$/
 const FONT = /DejaVuSans(-Bold|-Oblique|-BoldOblique)?\.ttf$|DejaVuSansMono\.ttf$|(DejaVuSansDisplay|cmr10|cmmi10|cmsy10|cmex10|cmtt10|cmb10|cmss10)\.ttf$/
-// mode: py = text only
-function pack(name, files) {
-  const text = {}, bin = []
+// Machine code of one package travels together, in parts of at most 30 MB.
+const PART = 30e6
+function pack(name, files, { skip, keep } = {}) {
+  const text = {}, bin = [], raw = []
   for (const [file, data] of files) {
-    if (SKIP.test(file) && !/dist-info/.test(file)) continue
-    if (file.endsWith('.so')) {
-      const as = `${name}/${path.basename(file).split('.')[0].replace(/^_+/, '')}-${bin.length}.wasm`
-      fs.mkdirSync(path.join(OUT, name), { recursive: true })
-      fs.writeFileSync(path.join(OUT, as), data)
-      bin.push([file, as])
-    } else if (file.endsWith('.ttf')) {
-      if (!FONT.test(file)) continue
+    if (skip?.test(file)) continue
+    if (SKIP.test(file) && !/dist-info/.test(file) && !keep?.test(file)) continue
+    if (/\.so(\.\d+)*$/.test(file)) raw.push([file, data])
+    else if (file.endsWith('.ttf')) {
+      if (!FONT.test(file) && !keep?.test(file)) continue
       const as = `${name}/${path.basename(file)}`
       fs.mkdirSync(path.join(OUT, name), { recursive: true })
       fs.writeFileSync(path.join(OUT, as), data)
       bin.push([file, as])
-    } else if (!/\.(png|ico|npy|pkl|bin|dat|zip|xls|parquet)$/.test(file)) {
+    } else {
       const s = data.toString('utf8')
-      if (Buffer.from(s, 'utf8').equals(data)) text[file] = s
+      if (Buffer.from(s, 'utf8').equals(data)) { if (!/\.(png|ico|npy|pkl|bin|dat|zip|xls|parquet)$/.test(file)) text[file] = s }
+      else if (keep?.test(file)) text[file] = { b64: data.toString('base64') }
+    }
+  }
+  if (raw.length) { // [file, [[part, from, size], ...]]
+    const all = Buffer.concat(raw.map(([, d]) => d)), parts = Math.ceil(all.length / PART)
+    for (let i = 0; i < parts; i++) fs.writeFileSync(path.join(OUT, `${name}${i || ''}.wasm`), all.subarray(i * PART, (i + 1) * PART))
+    let at = 0
+    for (const [file, d] of raw) {
+      const where = []
+      for (let p = at; p < at + d.length;) { const i = Math.floor(p / PART), end = Math.min(at + d.length, (i + 1) * PART); where.push([`${name}${i || ''}.wasm`, p - i * PART, end - p]); p = end }
+      bin.push([file, where]); at += d.length
     }
   }
   fs.writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify({ text, bin }))
@@ -83,7 +94,14 @@ for (const f of ['pyodide.js', 'pyodide.asm.js', 'pyodide.asm.wasm']) fs.writeFi
 pack('stdlib', unzip(await get(`${CDN}python_stdlib.zip`)))
 
 // ---- Packages that come with the site ----
-const HERE = ['numpy', 'matplotlib', 'pandas', 'pillow', 'kiwisolver', 'cycler', 'packaging', 'pyparsing', 'python-dateutil', 'pytz', 'six', 'sqlite3', 'sympy', 'mpmath', 'networkx', 'tqdm', 'termcolor', 'pydecimal', 'typing-extensions']
+const HERE = ['numpy', 'matplotlib', 'pandas', 'pillow', 'kiwisolver', 'cycler', 'packaging', 'pyparsing', 'python-dateutil', 'pytz', 'six', 'sqlite3', 'sympy', 'mpmath', 'networkx', 'tqdm', 'termcolor', 'pydecimal', 'typing-extensions', 'decorator',
+  // science and machine learning
+  'openblas', 'scipy', 'joblib', 'threadpoolctl', 'scikit-learn', 'patsy', 'statsmodels', 'xgboost', 'lightgbm', 'autograd', 'future',
+  'scikit-image', 'imageio', 'lazy-loader', 'pywavelets', 'opencv-python',
+  // words
+  'regex', 'click', 'gensim', 'smart-open', 'wrapt', 'wordcloud', 'beautifulsoup4', 'soupsieve', 'lxml', 'html5lib', 'webencodings',
+  // everyday tools
+  'pydantic', 'pydantic-core', 'annotated-types', 'jinja2', 'markupsafe', 'pyyaml', 'rich', 'pygments', 'sqlalchemy', 'attrs', 'more-itertools', 'toolz', 'cloudpickle', 'sortedcontainers', 'simplejson', 'texttable', 'peewee', 'uncertainties', 'pluggy', 'iniconfig', 'bitarray', 'msgpack', 'tblib', 'idna', 'certifi', 'urllib3', 'charset-normalizer', 'ssl', 'lzma', 'hashlib', 'openssl']
 const packages = {}
 for (const [k, p] of Object.entries(lock.packages)) {
   if (/-tests?\d?$|-test-|^test$/.test(k)) continue
@@ -92,20 +110,45 @@ for (const [k, p] of Object.entries(lock.packages)) {
 // Only needed for making PDF files or for drawing straight on a web page.
 packages.matplotlib.depends = packages.matplotlib.depends.filter((d) => !['fonttools', 'matplotlib-pyodide'].includes(d))
 if (packages.networkx) packages.networkx.depends = packages.networkx.depends.filter((d) => ['decorator'].includes(d))
+const KEEP = { 'scikit-learn': /\.(css|js|html|rst)$/, 'scikit-image': /\.pyi$/, wordcloud: /\.ttf$|stopwords/, 'lazy-loader': /\.pyi$/, bokeh: /\.(json|html)$/, pygments: /x^/ }
+const LEAN = { 'opencv-python': /haarcascade_(?!frontalface_default|eye\.|smile)|\.so\.\d/, scipy: /\/(tests|doc|_examples)\/|datasets\/.*(bz2|dat)$/, 'scikit-image': /\/data\/(?!__init__|_)/, sympy: /\/(benchmarks|tests)\// }
 for (const k of HERE) {
   const p = packages[k]
   if (!p) { console.log('not in this release:', k); continue }
-  const n = pack(k, unzip(await get(p.file_name, p.sha256)))
+  const n = pack(k, unzip(await get(p.file_name, p.sha256)), { skip: LEAN[k], keep: KEEP[k] })
   packages[k] = { ...p, file_name: `gn-pack/${k}/${p.file_name.split('/').pop()}` }
   console.log(k, p.version, n, 'files')
 }
-// Small helpers people like to use, from PyPI.
-for (const [k, imports, depends] of [['colorama', ['colorama'], []], ['tabulate', ['tabulate'], []], ['wcwidth', ['wcwidth'], []], ['prettytable', ['prettytable'], ['wcwidth']]]) {
-  const info = JSON.parse(await (await fetch(`https://pypi.org/pypi/${k}/json`)).text())
+// Favourites written in plain Python, from PyPI: [name, what you import, what it needs, a fixed version].
+const PYPI = [['colorama'], ['tabulate'], ['wcwidth'], ['prettytable', , ['wcwidth']], ['seaborn', , ['numpy', 'pandas', 'matplotlib'], '0.13.2'], ['markdown-it-py', ['markdown_it'], ['mdurl'], '3.0.0'], ['mdurl'],
+  ['blinker', , , '1.8.2'], ['itsdangerous'], ['werkzeug', , ['markupsafe'], '3.0.3'], ['flask', , ['werkzeug', 'jinja2', 'itsdangerous', 'click', 'blinker'], '3.0.3'],
+  ['sniffio'], ['anyio', , ['sniffio', 'idna', 'typing-extensions'], '4.4.0'], ['starlette', , ['anyio'], '0.37.2'], ['fastapi', , ['starlette', 'pydantic', 'typing-extensions'], '0.111.0'],
+  ['nltk', , ['regex', 'click', 'joblib', 'tqdm', 'sqlite3'], '3.9.1'], ['textblob', , ['nltk'], '0.18.0'], ['vadersentiment', ['vaderSentiment'], []], ['emoji', , ['typing-extensions']], ['pyfiglet'], ['cowsay'], ['pyjokes'], ['humanize'], ['loguru'], ['simpy'], ['tinydb'], ['faker', , ['python-dateutil', 'typing-extensions'], '26.0.0'], ['inflect', , ['more-itertools', 'typeguard'], '7.3.1'], ['typeguard', , ['typing-extensions'], '4.3.0'], ['pytest', ['pytest', '_pytest'], ['pluggy', 'iniconfig', 'packaging'], '8.2.2']]
+const ONLY = { faker: /faker\/providers\/\w+\/(?!en_US|en_GB|en\b|en_IN|en|es|fr_FR|de_DE|hi_IN|la|__init__)[a-z]{2,3}(_[A-Za-z]+)?\// }
+for (const [k, imports = [k], depends = [], version] of PYPI) {
+  const info = JSON.parse(await (await fetch(`https://pypi.org/pypi/${k}/${version ? version + '/' : ''}json`)).text())
   const w = info.urls.find((u) => u.filename.endsWith('-none-any.whl'))
-  pack(k, unzip(await get(w.url, w.digests.sha256)))
+  if (!w) { console.log('no wheel:', k); continue }
+  pack(k, unzip(await get(w.url, w.digests.sha256)), { skip: ONLY[k], keep: /pyfiglet\/fonts-standard|\.(html|css|js)$/.test(k) ? undefined : k === 'flask' || k === 'werkzeug' ? undefined : /vader_lexicon|emoji.*json|\.flf$/ })
   packages[k] = { name: k, version: info.info.version, file_name: `gn-pack/${k}/${w.filename}`, install_dir: 'site', sha256: w.digests.sha256, package_type: 'package', imports, depends, unvendored_tests: false }
   console.log(k, info.info.version)
 }
+// Word lists for nltk and the small tables seaborn examples use.
+for (const [f, only] of [['corpora/stopwords'], ['tokenizers/punkt_tab', /english|README/], ['taggers/averaged_perceptron_tagger_eng'], ['sentiment/vader_lexicon'], ['corpora/wordnet'], ['corpora/omw-1.4', /citation|README/], ['corpora/names'], ['chunkers/maxent_ne_chunker_tab', /english_ace_multiclass/], ['corpora/words', /en/], ['corpora/movie_reviews', /README|(neg|pos)\/cv0[0-4]/]]) {
+  const data = {}
+  for (const [n, b] of unzip(await get(`https://raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/${f}.zip`))) if (!only || only.test(n)) { const s = b.toString('utf8'); data[`nltk_data/${f.split('/')[0]}/${n}`] = Buffer.from(s, 'utf8').equals(b) ? s : { b64: b.toString('base64') } }
+  const list = Object.entries(data), many = Math.ceil(list.reduce((n, [, v]) => n + v.length, 0) / 22e6) || 1, each = Math.ceil(list.length / many)
+  const sorted = many > 1 ? list.sort((x, y) => y[1].length - x[1].length) : list, bins = Array.from({ length: many }, () => []); sorted.forEach((x, i) => bins[i % many].push(x)); void each
+  bins.forEach((b, i) => fs.writeFileSync(path.join(OUT, `nltk-${f.split('/')[1].split('_')[0].replace(/-.*/, '')}${i || ''}.json`), JSON.stringify(Object.fromEntries(b))))
+}
+const sets = {}
+for (const f of ['tips', 'iris', 'penguins', 'titanic', 'flights', 'mpg', 'diamonds']) { const t = String(await get(`https://raw.githubusercontent.com/mwaskom/seaborn-data/master/${f}.csv`)); sets[`seaborn-data/${f}.csv`] = f === 'diamonds' ? t.split('\n').filter((_, i) => i === 0 || i % 27 === 0).join('\n') : t }
+fs.writeFileSync(path.join(OUT, 'tables.json'), JSON.stringify(sets))
+// Our own libraries: windows, web apps, games and practice versions of what no browser can run.
+const own = {}
+const walk = (d, at = '') => { for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) { if (e.name !== '__pycache__') walk(path.join(d, e.name), at + e.name + '/') } else if (e.name.endsWith('.py')) own[at + e.name] = fs.readFileSync(path.join(d, e.name), 'utf8') }
+if (fs.existsSync(path.join(ROOT, 'tools/python/libs'))) walk(path.join(ROOT, 'tools/python/libs'))
+fs.writeFileSync(path.join(OUT, 'own.json'), JSON.stringify(own))
+if (fs.existsSync(path.join(ROOT, 'tools/python/names.json'))) fs.copyFileSync(path.join(ROOT, 'tools/python/names.json'), path.join(OUT, 'names.json'))
 fs.writeFileSync(path.join(OUT, 'lock.json'), JSON.stringify({ info: lock.info, packages }))
 fs.writeFileSync(STAMP, mark)

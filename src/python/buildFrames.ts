@@ -6,6 +6,7 @@ import { plain as inWords } from '../lib/plain'
 import { formatValue, markAs } from '../lang/interpreter'
 import { Access, Frame, Heap, isDict, isObj, StepKind, TreeNode, TurtleLine, TurtleState, Value } from '../lang/types'
 import { bare, Terminal } from './terminal'
+import type { Look, Press } from './ui'
 
 type Vars = Record<string, Value>
 type Pen = [number, number, number, number, number, boolean, string, number, boolean, number, string | null]
@@ -22,6 +23,7 @@ export interface RawEvent {
   val: Value
   pen: Pen | null
   heap: number // which picture of the linked objects, or -1
+  ui: number
   slept: number // seconds waited so far
   whole: string[]
 }
@@ -35,6 +37,9 @@ export interface RawTrace {
   still: boolean // it was still going, so we stopped it
   ask: string | null
   heaps: Heap[]
+  uis: string[] // pictures of the program's own window
+  ui: number // the last one
+  waits: boolean
   words: ([number, number, string, string, number, string] | null)[]
   images: string[]
   source: string // the program as it ran, with paste mistakes repaired
@@ -43,7 +48,7 @@ export interface RawTrace {
   fills: ({ points: [number, number][]; color: string } | null)[]
 }
 
-export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; tree: TreeNode[] } {
+export function buildFrames(raw: RawTrace, source: string, press?: Press): { frames: Frame[]; tree: TreeNode[] } {
   const src = source.replace(/\r\n/g, '\n').split('\n')
   revive(raw)
   const chars = Array.from(raw.output)
@@ -60,6 +65,8 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
     if (n > fed) { screen.feed(chars.slice(fed, n).join('')); fed = n }
     return screen.get()
   }
+  const looks: (Look | undefined)[] = []
+  const uiAt = (n: number) => (n < 0 || n === undefined ? undefined : (looks[n] ??= JSON.parse(raw.uis[n]) as Look))
   const turtleAt = (pen: Pen | null): TurtleState | undefined => {
     if (!pen) return undefined
     const since = <T,>(list: (T | null)[], n: number) => {
@@ -79,6 +86,7 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
       nodeId: at.node,
       turtle: turtleAt(state.pen),
       heap: raw.heaps[state.heap],
+      ui: uiAt(state.ui),
       decimals: state.whole.length ? state.whole : undefined,
       ...step,
     })
@@ -144,7 +152,7 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
   }
 
   if (events.length > 0) {
-    push({ ...events[0], stack: [] }, { ...events[0], vars: {} }, { note: 'Ready! Press play to watch your code.', kind: 'start' })
+    push({ ...events[0], stack: [] }, { ...events[0], vars: press ? events[0].vars : {} }, { note: press ? press.label ?? 'You clicked' : 'Ready! Press play to watch your code.', kind: 'start' })
   }
   const results = new Map<number, string>()
   events.forEach((ev, i) => {
@@ -171,8 +179,8 @@ export function buildFrames(raw: RawTrace, source: string): { frames: Frame[]; t
     if (raw.ask !== null) {
       push(last, { ...last, out: chars.length }, { note: 'Your turn! Type an answer.', kind: 'ask', ask: raw.ask })
     } else {
-      push({ ...last, line: 0, stack: [], node: -1 }, { ...last, out: chars.length, pen: last.pen && ([raw.lines.length, raw.fills.length, ...last.pen.slice(2, 9), raw.words.length, last.pen[10]] as Pen) }, {
-        note: raw.still ? 'This program goes on and on, so we stop here.' : raw.truncated ? 'Finished! (Only the first part is shown step by step.)' : 'All done!',
+      push({ ...last, line: 0, stack: [], node: -1 }, { ...last, out: chars.length, ui: raw.ui, pen: last.pen && ([raw.lines.length, raw.fills.length, ...last.pen.slice(2, 9), raw.words.length, last.pen[10]] as Pen) }, {
+        note: raw.waits && !raw.still ? 'Your turn! Try it.' : raw.still ? 'This program goes on and on, so we stop here.' : raw.truncated ? 'Finished! (Only the first part is shown step by step.)' : 'All done!',
         kind: 'done',
       })
     }

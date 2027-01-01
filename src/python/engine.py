@@ -90,7 +90,46 @@ random._urandom = gn_urandom
 
 
 # ---- Threads and helpers that need more than one worker -----------------------
-def one_worker():
+def words_here():
+    """The word lists come with the site, so there is nothing to download."""
+    with contextlib.suppress(Exception):
+        import nltk
+
+        def download(what='all', *a, quiet=False, **k):
+            if not quiet:
+                print('[nltk_data] %s is ready' % what)
+            return True
+        nltk.download = download
+
+
+def one_learner():
+    """gensim teaches with helpers in the background; here it reads everything itself."""
+    with contextlib.suppress(Exception):
+        from gensim.models.word2vec import Word2Vec
+
+        def epoch(self, data, cur_epoch=0, total_examples=None, total_words=None, *a, **k):
+            import numpy as np
+            rate = self.alpha - (self.alpha - self.min_alpha) * cur_epoch / max(1, self.epochs)
+            V, O, know, seen = self.wv.vectors, self.syn1neg if getattr(self, 'syn1neg', None) is not None else np.zeros_like(self.wv.vectors), self.wv.key_to_index, 0
+            dice = np.random.RandomState(self.seed + cur_epoch)
+            soft = lambda x: 1 / (1 + np.exp(-np.clip(x, -12, 12)))
+            for row in data:
+                ids = [know[w] for w in row if w in know]
+                seen += len(ids)
+                for i, c in enumerate(ids):
+                    near = [ids[j] for j in range(max(0, i - self.window), min(len(ids), i + self.window + 1)) if j != i]
+                    for o in near:
+                        picks = np.concatenate([[o], dice.randint(0, len(V), 5)])
+                        want = (picks == o).astype(np.float32)
+                        err = (want - soft(O[picks] @ V[c])) * rate
+                        move = err @ O[picks]
+                        np.add.at(O, picks, np.outer(err, V[c]))
+                        V[c] += move
+            return seen, seen, 1
+        Word2Vec._train_epoch = epoch
+
+
+def one_worker(full=True):
     import threading
 
     def start(self):
@@ -122,6 +161,8 @@ def one_worker():
 
     threading.Timer = Timer
 
+    if not full:
+        return
     import concurrent.futures as cf
 
     class Pool(cf.Executor):
@@ -531,6 +572,50 @@ turtle_module.__dict__['__all__'] = [n for n in dir(Turtle) if not n.startswith(
 sys.modules['turtle'] = turtle_module
 
 
+# ---- Windows, web pages and games ------------------------------------------------
+os.environ.update(SEABORN_DATA='/home/pyodide/seaborn-data', NLTK_DATA='/home/pyodide/nltk_data', MPLBACKEND='agg', OPENBLAS_NUM_THREADS='1')
+
+
+class Ui:
+    """What a tkinter window, a Streamlit page or a game shows right now. Our own
+    libraries (tools/python/libs) set draw, and hear clicks through on."""
+    draw = None    # gives the picture as plain data
+    on = None      # called with what the person did
+    again = False  # Streamlit: run the whole program again after a click
+    fresh = None   # Streamlit: an empty page before that
+    dirty = True
+    all, last, at = [], None, -1
+
+    @classmethod
+    def reset(cls):
+        cls.draw = cls.on = cls.last = None
+        cls.again, cls.dirty, cls.all, cls.at = False, True, [], -1
+        for name in ('tkinter', 'streamlit', 'pygame', 'gradio', 'customtkinter', 'pgzrun'):  # a new window for every run
+            for m in [m for m in sys.modules if m == name or m.startswith(name + '.')]:
+                del sys.modules[m]
+
+    @classmethod
+    def show(cls, draw, on=None, again=False):
+        cls.draw, cls.on, cls.again, cls.dirty = draw, on, again, True
+
+    @classmethod
+    def save(cls):
+        if cls.draw is None:
+            return -1
+        if cls.dirty:
+            cls.dirty = False
+            s = json.dumps(cls.draw(), default=str)
+            if s != cls.last and len(cls.all) < 700:
+                cls.all.append(s)
+                cls.last, cls.at = s, len(cls.all) - 1
+        return cls.at
+
+
+class Live:
+    """The program that is still waiting for clicks."""
+    key, done, g, main, buf, starts, code = None, 0, None, None, None, {}, None
+
+
 # ---- Turning values into something the page can draw --------------------------
 class Heap:
     """Objects made from the learner's own classes, and which ones they point to."""
@@ -663,6 +748,8 @@ def variables(scope, d):
         if callable(v) and not mine(v):
             continue
         t = type(v)
+        if getattr(t, '_gn_hide', False) is True:
+            continue
         if t.__module__.startswith('typing') or t.__name__ in ('_Feature', '_SpecialForm'):
             continue
         if len(d) >= 24:
@@ -843,31 +930,39 @@ WINDOWS = {'cv2': 'OpenCV needs a camera and a desktop window', 'selenium': 'Sel
 
 
 # ---- Running -----------------------------------------------------------------------
-def run(src, answers, seed, limit=9.0, most=2500):
+def run(src, answers, seed, limit=9.0, most=2500, presses=()):
+    """Runs a program and notes every step. presses: what the person did in its window so far."""
     events, nodes, active = [], [], []
     ticks = [0]
-    buf = io.StringIO()
     src = tidy(src)
-    main = types.ModuleType('__main__')
+    key = (src, tuple(answers), seed)
+    going = bool(presses) and Live.key == key and Live.done == len(presses) - 1
+    buf = Live.buf if going else io.StringIO()
+    main = Live.main if going else types.ModuleType('__main__')
     g = main.__dict__
-    g.update({'__file__': 'main.py', '__builtins__': builtins, 'input': gn_input, '_gn_almost_all': ALMOST_ALL, 'exit': sys.exit, 'quit': sys.exit})
-    Draw.reset()
+    if not going:
+        g.update({'__file__': 'main.py', '__builtins__': builtins, 'input': gn_input, '_gn_almost_all': ALMOST_ALL, 'exit': sys.exit, 'quit': sys.exit})
+        Draw.reset()
+        Ui.reset()
+        turtle_module.__dict__['_one'] = None
+        Now.slept = 0.0
+        Luck.dice = random.Random(seed)
+        random.seed(seed)
+        if 'numpy' in sys.modules:
+            with contextlib.suppress(Exception):
+                sys.modules['numpy'].random.seed(seed % (2 ** 32))
+        if 'logging' in sys.modules:
+            root = sys.modules['logging'].getLogger()
+            root.handlers.clear()
+        if re.search(r'matplotlib|seaborn|plotly|\.plot|\.hist', src):
+            with contextlib.suppress(Exception):
+                chart_look()
+    Live.key = None
     Heap.now, Heap.all, Heap.last = {}, [], None
-    turtle_module.__dict__['_one'] = None
-    Now.answers, Now.asked, Now.slept, Now.full = list(answers), None, 0.0, False
+    Ui.all, Ui.last, Ui.at, Ui.dirty = [], None, -1, True
+    Now.answers, Now.asked, Now.full = list(answers), None, False
     Now.started = started = _real['monotonic']()
     clock = _real['monotonic']
-    Luck.dice = random.Random(seed)
-    random.seed(seed)
-    if 'numpy' in sys.modules:
-        with contextlib.suppress(Exception):
-            sys.modules['numpy'].random.seed(seed % (2 ** 32))
-    if 'logging' in sys.modules:
-        root = sys.modules['logging'].getLogger()
-        root.handlers.clear()
-    if re.search(r'matplotlib|seaborn|\.plot|\.hist', src):
-        with contextlib.suppress(Exception):
-            chart_look()
 
     starts = {}
     seen = {}  # frame -> last line noted there
@@ -906,7 +1001,7 @@ def run(src, answers, seed, limit=9.0, most=2500):
         events.append({
             'k': kind, 'line': line % INNER, 'inner': line >= INNER, 'fid': id(frame), 'vars': d,
             'out': buf.tell(), 'stack': names(frame), 'node': active[-1] if active else -1, 'val': value if kind == 'exc' else snap(value),
-            'heap': Heap.save(), 'slept': round(Now.slept, 3), 'whole': Now.whole,
+            'heap': Heap.save(), 'ui': Ui.save(), 'slept': round(Now.slept, 3), 'whole': Now.whole,
             'pen': Draw.state and [len(Draw.lines), len(Draw.fills)] + Draw.state + [len(Draw.words), Draw.paper],
         })
 
@@ -917,6 +1012,8 @@ def run(src, answers, seed, limit=9.0, most=2500):
                 raise Stop()
 
     def fast(frame, event, arg):
+        if frame.f_code.co_filename != FILE:
+            return None
         if event == 'line':
             tick()
         return fast
@@ -968,10 +1065,13 @@ def run(src, answers, seed, limit=9.0, most=2500):
     before = {n: sys.modules.get(n) for n in ('__main__',)}
     old = (sys.stdin, sys.argv, os.getcwd(), sys.getrecursionlimit())
     folder = '/tmp/run'
-    shutil.rmtree(folder, ignore_errors=True)
+    if not going:
+        shutil.rmtree(folder, ignore_errors=True)
     os.makedirs(folder, exist_ok=True)
     try:
-        with warnings.catch_warnings():
+        if going:
+            starts, code = Live.starts, Live.code
+        else:
             warnings.simplefilter('ignore')
             tree = ast.parse(src, FILE)
             words = {name for _, name, how in unknown(tree) if how == 'call' and name in DRAWING}
@@ -992,6 +1092,12 @@ def run(src, answers, seed, limit=9.0, most=2500):
             asyncio.set_event_loop_policy(own_loop())
         if re.search(r'threading|concurrent|multiprocessing', src):
             one_worker()
+        elif re.search(r'gensim|sklearn|n_jobs|joblib|lightgbm|flask|fastapi|tqdm', src):
+            one_worker(False)
+        if re.search('nltk|textblob', src):
+            words_here()
+        if 'gensim' in src:
+            one_learner()
         if 'getpass' in src:
             import getpass
             getpass.getpass = lambda prompt='Password: ', stream=None: gn_input(prompt)
@@ -999,11 +1105,33 @@ def run(src, answers, seed, limit=9.0, most=2500):
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf), warnings.catch_warnings():
             warnings.simplefilter('ignore')
             Now.started = started = clock()
-            sys.settrace(tracer)
-            try:
-                exec(code, g)
-            finally:
-                sys.settrace(None)
+            jobs = list(presses[Live.done:] if going else [None, *presses])
+            for n, job in enumerate(jobs):
+                last = n == len(jobs) - 1
+                sys.settrace(tracer if last else fast)
+                try:
+                    if job is None or Ui.again:
+                        if job is not None:
+                            Ui.on(job)
+                            for k in [k for k in g if not k.startswith('_') and k not in ('input', 'exit', 'quit')]:
+                                del g[k]
+                            buf.seek(0)
+                            buf.truncate()
+                        for _ in range(30):
+                            try:
+                                exec(code, g)
+                                break
+                            except SystemExit as e:
+                                if type(e).__name__ != '_Again':  # st.rerun() starts the page again
+                                    raise
+                                Ui.fresh()
+                    elif Ui.on:
+                        Ui.on(job)
+                except SystemExit:
+                    if last:
+                        raise
+                finally:
+                    sys.settrace(None)
     except Stop as e:
         still = True
         if not buf.tell() and not Now.slept and Draw.state is None:
@@ -1030,14 +1158,19 @@ def run(src, answers, seed, limit=9.0, most=2500):
 
     if Now.asked is not None:
         error = None
+    if Ui.draw and not error and Now.asked is None:
+        Live.key, Live.done, Live.main, Live.buf, Live.starts, Live.code = key, len(presses), main, buf, starts, code
+    Ui.dirty = True
+    final = Ui.save()
     pictures = figures() if Now.asked is None else []
     return json.dumps({'events': events, 'tree': nodes, 'output': buf.getvalue(), 'error': error, 'ask': Now.asked,
                        'truncated': Now.full, 'still': still, 'lines': Draw.lines, 'fills': Draw.fills, 'words': Draw.words,
-                       'heaps': Heap.all, 'images': pictures, 'source': src, 'wrong': wrong_lines(src)})
+                       'heaps': Heap.all, 'uis': Ui.all, 'ui': final, 'waits': bool(Ui.on) and not error, 'images': pictures, 'source': src, 'wrong': wrong_lines(src)})
 
 
 def attempt(src):
     """Does this program work? Quick, without the steps. Questions get the answer 5."""
+    Live.key = None
     return json.dumps(json.loads(run(src, ['5'] * 40, 1, 1.6, 1))['error'])
 
 
@@ -1095,6 +1228,19 @@ def check(src):
     return json.dumps(wrong[0] if wrong else None)
 
 
+def missing(names):
+    """Which of these libraries Python cannot find."""
+    import importlib.util
+    out = []
+    for n in names:
+        try:
+            if importlib.util.find_spec(n) is None:
+                out.append(n)
+        except Exception:
+            out.append(n)
+    return json.dumps(out)
+
+
 def needs(src):
     """Names of the libraries a program asks for."""
     try:
@@ -1107,4 +1253,4 @@ def needs(src):
             names.update(a.name.split('.')[0] for a in n.names)
         elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
             names.add(n.module.split('.')[0])
-    return json.dumps(sorted(names - set(sys.stdlib_module_names) - {'turtle'} | (names & {'sqlite3'})))
+    return json.dumps(sorted(names - set(sys.stdlib_module_names) - {'turtle', 'gn_engine'} | (names & {'sqlite3', 'tkinter', 'ssl', 'lzma', 'curses'})))

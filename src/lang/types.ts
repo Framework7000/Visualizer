@@ -83,6 +83,7 @@ export interface Frame {
   check?: { text: string; ok: boolean } // a rule with its real values filled in, e.g. "8 > 1"
   decimals?: string[] // variables holding a decimal number, like 87.0
   loop?: { round: number; total: number; over?: string; item?: string } // which trip around a for-loop this is
+  ui?: import('../python/ui').Look // the program's own window
   heap?: Heap // linked objects: lists, trees and maps made from the learner's own classes
   ask?: string // the program is waiting for an answer to this question
 }
