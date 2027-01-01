@@ -1,8 +1,8 @@
 // The code editor: CodeMirror with the keys people know from VS Code, under the
 // marks that make a program come alive (running line, wrong lines, dragging lines).
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, acceptCompletion, startCompletion } from '@codemirror/autocomplete'
-import { addCursorAbove, addCursorBelow, defaultKeymap, history, historyKeymap, indentLess, indentMore, insertBlankLine, redo, selectLine, toggleComment } from '@codemirror/commands'
+import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, acceptCompletion, startCompletion, closeCompletion, completionStatus, selectedCompletion, selectedCompletionIndex } from '@codemirror/autocomplete'
+import { insertNewlineAndIndent, addCursorAbove, addCursorBelow, defaultKeymap, history, historyKeymap, indentLess, indentMore, insertBlankLine, redo, selectLine, toggleComment } from '@codemirror/commands'
 import { java as javaLanguage } from '@codemirror/lang-java'
 import { python as pythonLanguage } from '@codemirror/lang-python'
 import { bracketMatching, HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language'
@@ -10,7 +10,7 @@ import { gotoLine, highlightSelectionMatches, openSearchPanel, search, searchKey
 import { Compartment, EditorState, Prec, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, DecorationSet, drawSelection, EditorView, keymap, rectangularSelection, tooltips } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
-import { load, suggest } from './suggest'
+import { known, load, suggest } from './suggest'
 
 export interface EditorHandle {
   insertBlock: (snippet: string) => void
@@ -82,13 +82,13 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
         extensions: [
           history(), drawSelection(), EditorState.allowMultipleSelections.of(true), rectangularSelection(), EditorView.clickAddsSelectionRange.of((e) => e.altKey),
           closeBrackets(), bracketMatching(), indentOnInput(), indentUnit.of('    '), EditorState.tabSize.of(4), highlightSelectionMatches(), search({ top: false }),
-          autocompletion({ override: [(c) => suggest(c, now.current.java)], icons: false, maxRenderedOptions: 40, activateOnTypingDelay: 60 }),
+          autocompletion({ override: [(c) => suggest(c, now.current.java)], icons: false, defaultKeymap: false, maxRenderedOptions: 40, activateOnTypingDelay: 60 }),
           tooltips({ position: 'fixed', parent: document.body }), syntaxHighlighting(colors), litLine, lang.current.of([]),
           Prec.highest(keymap.of([
             { key: 'Mod-Enter', run }, { key: 'F5', run, preventDefault: true },
             { key: 'Mod-s', run: () => { now.current.onSave?.(); return true }, preventDefault: true },
             { key: 'Tab', run: (x) => acceptCompletion(x) || (x.state.selection.ranges.some((r) => !r.empty) ? indentMore(x) : tab(x)), shift: indentLess },
-            { key: 'Ctrl-Space', run: startCompletion }, { key: 'Mod-i', run: startCompletion },
+            { key: 'Enter', run: enter }, { key: 'Ctrl-Space', run: startCompletion }, { key: 'Mod-i', run: startCompletion },
           ])),
           keymap.of([
             { key: 'Mod-l', run: selectLine }, { key: 'Mod-g', run: gotoLine }, { key: 'Mod-h', run: openSearchPanel }, { key: 'Mod-y', run: redo }, { key: 'Mod-/', run: toggleComment },
@@ -233,4 +233,14 @@ function lineAbove(v: EditorView) {
   const line = v.state.doc.lineAt(v.state.selection.main.head), pad = /^ */.exec(line.text)![0]
   v.dispatch({ changes: { from: line.from, insert: pad + '\n' }, selection: { anchor: line.from + pad.length }, userEvent: 'input' })
   return true
+}
+
+// Enter takes a suggestion only when it finishes a word. A word that is already whole gets its new line.
+function enter(v: EditorView): boolean {
+  if (completionStatus(v.state) !== 'active') return false
+  const at = v.state.selection.main.head, line = v.state.doc.lineAt(at), word = /[\w$]*$/.exec(line.text.slice(0, at - line.from))![0]
+  const picked = selectedCompletion(v.state), whole = word.length > 0 && (v.state.doc.toString().match(new RegExp(`(?<![\\w$])${word.replace(/\$/g, '\\$&')}(?![\\w$])`, 'g')) ?? []).length > 1
+  if ((selectedCompletionIndex(v.state) ?? 0) > 0 || (word.length > 1 && picked?.label !== word && !whole && !known(word))) return false
+  closeCompletion(v)
+  return insertNewlineAndIndent(v)
 }

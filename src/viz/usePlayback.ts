@@ -120,7 +120,7 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const el = e.target as HTMLElement
-      if (/^(TEXTAREA|INPUT|SELECT|BUTTON|A)$/.test(el.tagName) || e.metaKey || e.ctrlKey || lastRef.current === 0) return
+      if (/^(TEXTAREA|INPUT|SELECT|BUTTON|A)$/.test(el.tagName) || el.isContentEditable || e.metaKey || e.ctrlKey || lastRef.current === 0) return
       if (e.key === ' ') toggle()
       else if (e.key === 'ArrowRight') step(1)
       else if (e.key === 'ArrowLeft') step(-1)

@@ -78,6 +78,9 @@ const RETURNS: Record<string, string> = {
   'torch.tensor': 'torch.Tensor', 'torch.randn': 'torch.Tensor', 'torch.zeros': 'torch.Tensor', 'torch.ones': 'torch.Tensor', 'datetime.datetime.now': 'datetime.datetime', 'datetime.date.today': 'datetime.date', 'turtle.Turtle': 'turtle', 'keras.Sequential': 'tensorflow.keras.Sequential',
 }
 
+/** A word of Python or Java itself, or one of Python's own commands. */
+export const known = (w: string) => WORDS.includes(w) || J_WORDS.includes(w) || !!names?.builtins?.some((x) => x.startsWith(w + '|'))
+
 function local(doc: string, skip: string, java: boolean): Completion[] {
   const own = new Map<string, Completion>()
   const calls = new Set([...doc.matchAll(java ? /\b(?:\w+(?:\[\])?)\s+(\w+)\s*\([^)]*\)\s*\{/g : /^\s*(?:async\s+)?def\s+(\w+)/gm)].map((m) => m[1]))
