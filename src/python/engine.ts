@@ -58,12 +58,18 @@ type Where = [string, number, number][] // [part, from, size]
 interface Pack { text: Record<string, Text>; bin: [string, string | Where][] }
 const bytes = (t: Text): Uint8Array => (typeof t === 'string' ? new TextEncoder().encode(t) : Uint8Array.from(atob(t.b64), (c) => c.charCodeAt(0)))
 
+// Big files lie squeezed beside the site: numpy.json.bin is numpy.json in gzip.
+async function opened(f: string, get: typeof fetch = fetch): Promise<Response> {
+  const r = await get(`${f}.bin`)
+  if (!r.ok || !r.body) throw new Error(`${r.status} ${f}`)
+  return new Response(r.body.pipeThrough(new DecompressionStream('gzip')))
+}
+
 // Finds the plain files behind an archive the loader asks for.
 function ownFiles(base: string, real: typeof fetch): typeof fetch {
   const get = async (f: string) => {
-    const r = await real(base + f)
-    if (!r.ok) throw new Error(`${r.status} ${f}`)
-    return r
+    if (!/\.(json|wasm)$/.test(f)) { const r = await real(base + f); if (!r.ok) throw new Error(`${r.status} ${f}`); return r }
+    return opened(base + f, real)
   }
   const shared = new Map<string, Promise<Record<string, Pack>>>() // small libraries that travel together in one file
   const build = async (name: string, inside?: string) => {
@@ -126,7 +132,7 @@ const quietly = { messageCallback: () => {}, errorCallback: () => {} }
 
 // ---- Libraries: our own, the ones that come with the site, then the internet ----
 let home = '', ours: Promise<Record<string, string>> | null = null, online = true
-const json = async <T,>(f: string): Promise<T> => { const r = await fetch(home + f); if (!r.ok) throw new Error(f); return await r.json() as T }
+const json = async <T,>(f: string): Promise<T> => await (await opened(home + f)).json() as T
 const put = (py: Pyodide, root: string, files: Record<string, Text>) => { for (const [f, t] of Object.entries(files)) { const at = `${root}/${f}`; py.FS.mkdirTree(at.slice(0, at.lastIndexOf('/'))); py.FS.writeFile(at, bytes(t)) } }
 const placed = new Set<string>()
 let taken: string[] | null = null // tests hand over our own libraries themselves
