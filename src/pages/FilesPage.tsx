@@ -1,16 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 
-export type FolderColor = 'purple' | 'cyan' | 'green' | 'red' | 'amber' | 'white'
-
-export interface SavedFile {
-  id: string
-  name: string
-  language: 'python' | 'learn'
-  code: string
-  starred?: boolean
-  color?: FolderColor
-}
+import { FILES_KEY, FolderColor, SavedFile } from '../lib/files'
 
 export const FOLDER_COLORS: { name: FolderColor; hex: string; label: string }[] = [
   { name: 'purple', hex: '#8E5BFF', label: 'Purple' },
@@ -21,7 +12,7 @@ export const FOLDER_COLORS: { name: FolderColor; hex: string; label: string }[] 
   { name: 'white', hex: '#E2E8F0', label: 'White' },
 ]
 
-const STARTER_FILES: SavedFile[] = [
+export const STARTER_FILES: SavedFile[] = [
   {
     id: 'sample-1',
     name: 'Bubble Sort Visualiser.py',
@@ -59,7 +50,7 @@ const STARTER_FILES: SavedFile[] = [
 export default function FilesPage() {
   const navigate = useNavigate()
   const [files, setFiles] = useState<SavedFile[]>(() => {
-    const local = localStorage.getItem('gradenext_user_files')
+    const local = localStorage.getItem(FILES_KEY)
     if (local) {
       try {
         return JSON.parse(local)
@@ -84,24 +75,12 @@ export default function FilesPage() {
   const [colorPickerFileId, setColorPickerFileId] = useState<string | null>(null)
   const [editingFileId, setEditingFileId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState<string>('')
+  const [askDelete, setAskDelete] = useState<string | null>(null)
   const [starBurstId, setStarBurstId] = useState<string | null>(null)
 
   useEffect(() => {
-    localStorage.setItem('gradenext_user_files', JSON.stringify(files))
+    localStorage.setItem(FILES_KEY, JSON.stringify(files))
   }, [files])
-
-  // Global shortcut (Cmd+K / Ctrl+K) to focus search
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault()
-        const inputEl = document.querySelector('.files-search-input.inline') as HTMLInputElement
-        if (inputEl) inputEl.focus()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [])
 
   const toggleStar = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
@@ -112,11 +91,12 @@ export default function FilesPage() {
     )
   }
 
+  // The first press asks, the second press deletes.
   const deleteFile = (id: string, e: React.MouseEvent) => {
     e.stopPropagation()
-    if (window.confirm('Delete this file?')) {
-      setFiles(prev => prev.filter(f => f.id !== id))
-    }
+    if (askDelete !== id) { setAskDelete(id); return }
+    setAskDelete(null)
+    setFiles(prev => prev.filter(f => f.id !== id))
   }
 
   const changeFileColor = (id: string, color: FolderColor, e: React.MouseEvent) => {
@@ -160,11 +140,7 @@ export default function FilesPage() {
 
   const openFile = (file: SavedFile) => {
     if (editingFileId || colorPickerFileId) return
-    if (file.language === 'python') {
-      navigate('/workbench')
-    } else {
-      navigate('/', { state: { code: file.code } })
-    }
+    navigate('/visualiser', { state: { code: file.code, mode: file.language, name: file.name.replace(/\.(py|java)$/, '') } })
   }
 
   // Instant Live Drag & Drop Handlers
@@ -204,7 +180,7 @@ export default function FilesPage() {
   const starredCount = files.filter(f => f.starred).length
 
   return (
-    <div className="files-page-container ultra-minimal" onClick={() => setColorPickerFileId(null)}>
+    <div className="files-page-container ultra-minimal" onClick={() => { setColorPickerFileId(null); setAskDelete(null) }}>
       {/* Full Page Ambient Glow & Animated Tech Grid Background */}
       <div className="files-ambient-bg full-page">
         <div className="ambient-orb orb-1"></div>
@@ -230,7 +206,7 @@ export default function FilesPage() {
           <input
             type="text"
             className="files-search-input inline google-style"
-            placeholder="Search scripts, algorithms or files..."
+            placeholder="Search"
             value={search}
             onChange={e => setSearch(e.target.value)}
             onFocus={() => setSearchFocused(true)}
@@ -254,7 +230,7 @@ export default function FilesPage() {
                   >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
                     <span className="suggestion-name">{file.name}</span>
-                    <span className="suggestion-badge">{file.language === 'python' ? 'Python 3.11' : 'Learn Mode'}</span>
+                    <span className="suggestion-badge">{file.language === 'python' ? 'Python 3.11' : file.language === 'java' ? 'Java' : 'Learn Mode'}</span>
                   </div>
                 ))
               ) : (
@@ -299,15 +275,16 @@ export default function FilesPage() {
               <div
                 className={`folder-card ultra-minimal color-${fileColor} ${draggedIdx === idx ? 'is-dragging-live' : ''}`}
                 key={file.id}
+                onDoubleClick={() => openFile(file)}
                 draggable={true}
                 onDragStart={(e) => handleDragStart(e, idx)}
                 onDragOver={(e) => handleDragOver(e, idx)}
                 onDragEnd={handleDragEnd}
               >
-                {/* Folder Top Tab Curve */}
-                <div className="folder-card-tab">
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                  <span className="folder-tab-label">{file.language === 'python' ? 'PYTHON 3.11' : 'LEARN ALGO'}</span>
+                {/* The folder's tab: one line with the folder's border */}
+                <div className="fd-tab">
+                  <svg viewBox="0 0 128 32" width="128" height="32" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M.8 32V15A14 14 0 0 1 14.800 .8H88c9 0 12 6 17 15s9 15.400 23 15.400" /></svg>
+                  <span>{file.language === 'python' ? 'Python' : file.language === 'java' ? 'Java' : 'Learn'}</span>
                 </div>
 
                 <div className="folder-card-header">
@@ -350,19 +327,6 @@ export default function FilesPage() {
                 </div>
 
                 <div className="folder-card-body ultra-minimal">
-                  <div
-                    className="folder-icon-wrap"
-                    title="Click to change folder color"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setColorPickerFileId(isColorPickerOpen ? null : file.id)
-                    }}
-                  >
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="folder-svg-icon">
-                      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-                    </svg>
-                  </div>
-
                   {editingFileId === file.id ? (
                     <input
                       type="text"
@@ -396,8 +360,9 @@ export default function FilesPage() {
                 </div>
 
                 <div className="folder-card-footer ultra-minimal">
-                  <button className="folder-act-btn delete" title="Delete file" onClick={e => deleteFile(file.id, e)}>
+                  <button className="folder-act-btn delete" title="Delete file" aria-label="Delete file" onClick={e => deleteFile(file.id, e)}>
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                    {askDelete === file.id && <span>Delete?</span>}
                   </button>
                   <button className="folder-open-btn ultra-minimal" title="Open script" onClick={(e) => { e.stopPropagation(); openFile(file); }}>
                     Open →

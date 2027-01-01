@@ -5,7 +5,7 @@ interface Props {
   onClose: () => void
   streak: number
   xp: number
-  mode: 'learn' | 'python'
+  solved: number
   theme: 'light' | 'dark'
 }
 
@@ -43,15 +43,6 @@ function BookIcon({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
-    </svg>
-  )
-}
-
-function PythonIcon({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 2C6.48 2 7.29 4.12 7.29 4.12V6.26H12.01V6.9H5.28S2 6.53 2 11.53 4.88 16.32 4.88 16.32H6.46V14.1s-.16-2.73 2.64-2.73h5.78" />
-      <path d="M12 22c5.52 0 4.71-2.12 4.71-2.12V17.74H11.99V17.1h6.73s3.28.37 3.28-4.63-2.88-4.79-2.88-4.79H17.54V9.9s.16 2.73-2.64 2.73H9.12" />
     </svg>
   )
 }
@@ -110,7 +101,7 @@ function ShareHeaderIcon() {
   )
 }
 
-export default function ShareModal({ open, onClose, streak, xp, mode, theme }: Props) {
+export default function ShareModal({ open, onClose, streak, xp, solved, theme }: Props) {
   const [status, setStatus] = useState<'idle' | 'generating' | 'copied' | 'downloaded'>('idle')
   const blobRef = useRef<Blob | null>(null)
 
@@ -166,12 +157,12 @@ export default function ShareModal({ open, onClose, streak, xp, mode, theme }: P
     const tg = ctx.createLinearGradient(W * 0.2, H * 0.12, W * 0.8, H * 0.12)
     tg.addColorStop(0, '#8E5BFF'); tg.addColorStop(1, '#48D6FF')
     ctx.fillStyle = tg; ctx.textAlign = 'center'
-    ctx.fillText('GradeNext', W / 2, H * 0.14)
+    ctx.fillText('CodeNext', W / 2, H * 0.14)
 
     // Tagline
     ctx.font = `600 ${13 * dpr}px "Inter", system-ui, sans-serif`
     ctx.fillStyle = isDark ? 'rgba(255,255,255,0.45)' : 'rgba(28,15,53,0.5)'
-    ctx.fillText('Learn to Code, Visualise to Understand', W / 2, H * 0.19)
+    ctx.fillText('See your code come to life', W / 2, H * 0.19)
 
     // Divider
     const divY = H * 0.235
@@ -187,7 +178,7 @@ export default function ShareModal({ open, onClose, streak, xp, mode, theme }: P
 
     // Mode badge
     const badgeY = H * 0.66
-    const badgeText = mode === 'learn' ? 'Learn Mode' : 'Real Python Mode'
+    const badgeText = `${solved} challenge${solved === 1 ? '' : 's'} solved`
     ctx.font = `700 ${14 * dpr}px "Inter", system-ui, sans-serif`
     const badgeW = ctx.measureText(badgeText).width + 40 * dpr, badgeH = 38 * dpr, badgeX = (W - badgeW) / 2
     ctx.fillStyle = isDark ? 'rgba(142, 91, 255, 0.15)' : 'rgba(123, 63, 152, 0.12)'
@@ -205,7 +196,7 @@ export default function ShareModal({ open, onClose, streak, xp, mode, theme }: P
     // Bottom
     ctx.font = `700 ${11 * dpr}px "Inter", system-ui, sans-serif`
     ctx.fillStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(28,15,53,0.3)'
-    ctx.fillText('gradenext.com  ·  Visualise & Learn', W / 2, H * 0.90)
+    ctx.fillText('gradenext.com', W / 2, H * 0.90)
 
     return new Promise((resolve) => {
       canvas.toBlob((blob) => {
@@ -213,15 +204,15 @@ export default function ShareModal({ open, onClose, streak, xp, mode, theme }: P
         resolve(blob)
       }, 'image/png')
     })
-  }, [streak, xp, mode, theme])
+  }, [streak, xp, solved, theme])
 
-  const shareText = `🔥 ${streak} Day Streak · ⚡ ${xp} XP on GradeNext! Learn to Code, Visualise to Understand.`
+  const shareText = `🔥 ${streak} Day Streak · ⚡ ${xp} XP on CodeNext! See your code come to life.`
 
   const handleWhatsApp = useCallback(async () => {
     setStatus('generating')
     const blob = await generateImage()
     if (!blob) { setStatus('idle'); return }
-    const file = new File([blob], 'gradenext-stats.png', { type: 'image/png' })
+    const file = new File([blob], 'codenext-progress.png', { type: 'image/png' })
     if (navigator.share && navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ text: shareText, files: [file] })
@@ -236,7 +227,7 @@ export default function ShareModal({ open, onClose, streak, xp, mode, theme }: P
     setStatus('generating')
     const blob = await generateImage()
     if (!blob) { setStatus('idle'); return }
-    const file = new File([blob], 'gradenext-stats.png', { type: 'image/png' })
+    const file = new File([blob], 'codenext-progress.png', { type: 'image/png' })
     if (navigator.share && navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ text: shareText, files: [file] })
@@ -282,14 +273,14 @@ export default function ShareModal({ open, onClose, streak, xp, mode, theme }: P
             <ShareHeaderIcon />
             <h3 className="share-modal-title">Share Your Progress</h3>
           </div>
-          <p className="share-modal-subtitle">Show off your GradeNext journey</p>
+          <p className="share-modal-subtitle">Show off what you have learned on CodeNext</p>
         </div>
 
         {/* Preview Card */}
         <div className="share-preview-card">
           <div className="share-preview-brand">
-            <span className="share-brand-gradient">GradeNext</span>
-            <span className="share-brand-tag">Learn to Code, Visualise to Understand</span>
+            <span className="share-brand-gradient">CodeNext</span>
+            <span className="share-brand-tag">See your code come to life</span>
           </div>
 
           <div className="share-stats-row">
@@ -307,8 +298,8 @@ export default function ShareModal({ open, onClose, streak, xp, mode, theme }: P
           </div>
 
           <div className="share-mode-badge">
-            {mode === 'learn' ? <BookIcon size={14} /> : <PythonIcon size={14} />}
-            <span>{mode === 'learn' ? 'Learn Mode' : 'Real Python Mode'}</span>
+            <BookIcon size={14} />
+            <span>{solved} challenge{solved === 1 ? '' : 's'} solved</span>
           </div>
 
           <div className="share-quote">"Every line of code is a step forward."</div>
@@ -416,7 +407,7 @@ function downloadBlob(blob: Blob) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = 'gradenext-stats.png'
+  a.download = 'codenext-progress.png'
   document.body.appendChild(a)
   a.click()
   document.body.removeChild(a)

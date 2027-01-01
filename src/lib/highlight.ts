@@ -14,8 +14,15 @@ const BUILTINS = new Set([
   'dict', 'set', 'tuple', 'sum', 'min', 'max', 'abs', 'enumerate', 'zip',
   'map', 'filter', 'sorted', 'reversed', 'round', 'input', 'type', 'isinstance',
   'forward', 'fd', 'backward', 'bk', 'left', 'lt', 'right', 'rt', 'pen_up',
-  'penup', 'pen_down', 'pendown', 'color', 'clear',
+  'penup', 'pen_down', 'pendown', 'color', 'clear', 'circle', 'goto', 'width',
 ])
+
+const JAVA_WORDS = new Set([
+  'public', 'private', 'protected', 'static', 'final', 'class', 'interface', 'extends', 'implements', 'abstract', 'new',
+  'return', 'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue', 'this', 'super', 'import',
+  'int', 'double', 'boolean', 'char', 'void', 'long', 'float', 'true', 'false', 'null', 'instanceof',
+])
+const JAVA_NAMES = new Set(['System', 'out', 'println', 'print', 'printf', 'Math', 'String', 'ArrayList', 'Arrays', 'Integer', 'Double', 'List', 'HashMap', 'TreeMap', 'Character', 'Collections'])
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -24,11 +31,14 @@ function esc(s: string): string {
 const TOKEN =
   /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)|(\b\d+\.?\d*\b)|([A-Za-z_]\w*)|(\s+)|([^\sA-Za-z0-9_])/g
 
-export function highlightCode(code: string): string {
+const JAVA_TOKEN = new RegExp(TOKEN.source.replace('#[^\\n]*', '\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?(?:\\*\\/|$)|@\\w+'), 'g')
+
+export function highlightCode(code: string, java = false): string {
+  const [words, names, token] = java ? [JAVA_WORDS, JAVA_NAMES, JAVA_TOKEN] as const : [KEYWORDS, BUILTINS, TOKEN] as const
   let out = ''
   let m: RegExpExecArray | null
-  TOKEN.lastIndex = 0
-  while ((m = TOKEN.exec(code))) {
+  token.lastIndex = 0
+  while ((m = token.exec(code))) {
     if (m[1] !== undefined) {
       out += `<span class="t-com">${esc(m[1])}</span>`
     } else if (m[2] !== undefined) {
@@ -38,11 +48,11 @@ export function highlightCode(code: string): string {
     } else if (m[4] !== undefined) {
       const word = m[4]
       // Peek ahead (skipping spaces) to see if this identifier is a call.
-      let j = TOKEN.lastIndex
+      let j = token.lastIndex
       while (j < code.length && (code[j] === ' ' || code[j] === '\t')) j++
       const isCall = code[j] === '('
-      if (KEYWORDS.has(word)) out += `<span class="t-kw">${word}</span>`
-      else if (BUILTINS.has(word)) out += `<span class="t-bi">${word}</span>`
+      if (words.has(word)) out += `<span class="t-kw">${word}</span>`
+      else if (names.has(word)) out += `<span class="t-bi">${word}</span>`
       else if (isCall) out += `<span class="t-fn">${word}</span>`
       else out += `<span class="t-var">${word}</span>`
     } else if (m[5] !== undefined) {

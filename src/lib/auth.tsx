@@ -1,143 +1,100 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-  ReactNode,
-} from 'react'
-import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  signOut,
-  onAuthStateChanged,
-  updateProfile,
-  User,
-} from 'firebase/auth'
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore'
-import { auth, db } from './firebase'
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { ApiError, COURSES_URL, getToken, loadProgress, PREVIEW, saveProgress, setToken, signIn, takeTokenFromUrl, whoAmI } from './gradenext'
+import { addSaved, getProgress, onProgress, switchAccount } from './progress'
 
-export interface GradeNextUser {
-  uid: string
-  displayName: string
-  email: string
-  role: 'student' | 'mentor'
-  streak: number
-  xp: number
-  exercisesDone: number
-  joinedAt: Date | null
-}
+export interface GradeNextUser { uid: string; displayName: string; email: string; grade: string; hasAccess: boolean }
 
 interface AuthContextValue {
   user: GradeNextUser | null
-  firebaseUser: User | null
   loading: boolean
+  synced: boolean // progress is kept in the GradeNext account, not only on this device
+  refresh: () => Promise<void> // read the account's progress again
+  offline: boolean // signed in before, but GradeNext could not be reached
   login: (email: string, password: string) => Promise<void>
-  register: (name: string, email: string, password: string, role: 'student' | 'mentor') => Promise<void>
-  logout: () => Promise<void>
-  updateUserXP: (xpDelta: number) => Promise<void>
+  logout: () => void
+  retry: () => void
+  may: boolean // the same answer, without the card
+  allowed: () => boolean // may this learner run and save code? Opens the course card when not.
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null)
   const [user, setUser] = useState<GradeNextUser | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!PREVIEW)
+  const [offline, setOffline] = useState(false)
+  const [synced, setSynced] = useState(false)
+  const [locked, setLocked] = useState(false)
 
-  // Fetch user profile from Firestore
-  const fetchUserProfile = useCallback(async (fbUser: User) => {
+  const check = useCallback(async () => {
+    if (PREVIEW) return
+    if (!getToken()) { setLoading(false); return }
+    setLoading(true)
+    setOffline(false)
     try {
-      const snap = await getDoc(doc(db, 'users', fbUser.uid))
-      if (snap.exists()) {
-        const data = snap.data()
-        setUser({
-          uid: fbUser.uid,
-          displayName: data.displayName ?? fbUser.displayName ?? 'Student',
-          email: fbUser.email ?? '',
-          role: data.role ?? 'student',
-          streak: data.streak ?? 0,
-          xp: data.xp ?? 0,
-          exercisesDone: data.exercisesDone ?? 0,
-          joinedAt: data.joinedAt?.toDate() ?? null,
-        })
-      }
-    } catch {
-      // Firestore not configured yet — use basic profile
-      setUser({
-        uid: fbUser.uid,
-        displayName: fbUser.displayName ?? 'Student',
-        email: fbUser.email ?? '',
-        role: 'student',
-        streak: 0,
-        xp: 0,
-        exercisesDone: 0,
-        joinedAt: null,
-      })
-    }
+      const me = await whoAmI()
+      const uid = String(me.id)
+      const saved = await loadProgress().catch(() => null) // not on the server yet: use this device
+      setSynced(!!saved)
+      switchAccount(uid, saved?.progress)
+      setUser({ uid, displayName: me.name || 'Student', email: me.email ?? '', grade: String(me.grade ?? ''), hasAccess: !!me.has_access })
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) setToken(null)
+      else setOffline(true)
+    } finally { setLoading(false) }
   }, [])
 
+  useEffect(() => { takeTokenFromUrl(); void check() }, [check])
+
+  // Copy progress to the account a moment after it changes.
+  const uid = user?.uid
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      setFirebaseUser(fbUser)
-      if (fbUser) {
-        await fetchUserProfile(fbUser)
-      } else {
-        setUser(null)
-      }
-      setLoading(false)
-    })
-    return unsub
-  }, [fetchUserProfile])
+    if (!uid) return
+    let timer = 0
+    let off = () => {}
+    const push = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        saveProgress(getProgress()).then(() => setSynced(true)).catch((e) => { setSynced(false); if (e instanceof ApiError && e.status === 404) off() })
+      }, 2500)
+    }
+    off = onProgress(push)
+    push()
+    return () => { off(); window.clearTimeout(timer) }
+  }, [uid])
 
   const login = useCallback(async (email: string, password: string) => {
-    const cred = await signInWithEmailAndPassword(auth, email, password)
-    await fetchUserProfile(cred.user)
-  }, [fetchUserProfile])
+    const { token } = await signIn(email.trim(), password)
+    setToken(token)
+    await check()
+  }, [check])
 
-  const register = useCallback(async (
-    name: string,
-    email: string,
-    password: string,
-    role: 'student' | 'mentor',
-  ) => {
-    const cred = await createUserWithEmailAndPassword(auth, email, password)
-    await updateProfile(cred.user, { displayName: name })
-    const profile: Record<string, unknown> = {
-      displayName: name,
-      email,
-      role,
-      streak: 0,
-      xp: 0,
-      exercisesDone: 0,
-      joinedAt: serverTimestamp(),
-    }
-    try {
-      await setDoc(doc(db, 'users', cred.user.uid), profile)
-    } catch {
-      // Firestore unavailable — continue anyway
-    }
-    await fetchUserProfile(cred.user)
-  }, [fetchUserProfile])
-
-  const logout = useCallback(async () => {
-    await signOut(auth)
-    setUser(null)
-    setFirebaseUser(null)
-  }, [])
-
-  const updateUserXP = useCallback(async (xpDelta: number) => {
-    if (!user) return
-    const newXP = Math.max(0, user.xp + xpDelta)
-    setUser((u) => u ? { ...u, xp: newXP } : u)
-    try {
-      await setDoc(doc(db, 'users', user.uid), { xp: newXP }, { merge: true })
-    } catch { /* offline */ }
+  const logout = useCallback(() => { setToken(null); switchAccount(null); setUser(null); setSynced(false); setOffline(false) }, [])
+  const refresh = useCallback(async () => {
+    if (!uid) return
+    const saved = await loadProgress().catch(() => null)
+    if (saved) { addSaved(uid, saved.progress); setSynced(true) }
+  }, [uid])
+  const allowed = useCallback(() => {
+    if (PREVIEW || user?.hasAccess) return true
+    setLocked(true)
+    return false
   }, [user])
 
+  const value = useMemo(() => ({ user, loading, offline, synced, refresh, login, logout, retry: () => void check(), allowed, may: PREVIEW || !!user?.hasAccess }), [user, loading, offline, synced, refresh, login, logout, check, allowed])
   return (
-    <AuthContext.Provider value={{ user, firebaseUser, loading, login, register, logout, updateUserXP }}>
+    <AuthContext.Provider value={value}>
       {children}
+      {locked && (
+        <div className="cx-find-back" onClick={() => setLocked(false)}>
+          <div className="cx-login card" role="dialog" aria-label="Course needed" onClick={(e) => e.stopPropagation()}>
+            <h2>Course needed</h2>
+            <p>Running and saving code comes with a GradeNext programming course.</p>
+            <a className="cx-run big" href={COURSES_URL} target="_blank" rel="noopener noreferrer">See courses</a>
+            <button className="cx-text-btn" onClick={() => setLocked(false)}>Keep looking around</button>
+          </div>
+        </div>
+      )}
     </AuthContext.Provider>
   )
 }

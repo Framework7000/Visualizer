@@ -1,0 +1,37 @@
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: system-ui, sans-serif;
+  background: #1d1a2f;
+  color: #cfc8ff;
+}
+
+#piano {
+  display: flex;
+  gap: 5px;
+}
+
+#piano button {
+  width: clamp(34px, 9vw, 58px);
+  height: 220px;
+  padding-bottom: 14px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  border: none;
+  border-radius: 0 0 12px 12px;
+  background: white;
+  color: #6c63ff;
+  font-size: 18px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+#piano button.on {
+  background: #ffd6e8;
+  transform: translateY(4px);
+}

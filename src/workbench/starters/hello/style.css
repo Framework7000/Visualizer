@@ -1,0 +1,31 @@
+body {
+  font-family: system-ui, sans-serif;
+  text-align: center;
+  padding: 60px 20px;
+  background: #fff7e6;
+  color: #2b2140;
+}
+
+h1 {
+  font-size: 44px;
+  color: #7c4dff;
+}
+
+button {
+  padding: 14px 30px;
+  font-size: 18px;
+  font-weight: bold;
+  color: white;
+  background: #ff6b6b;
+  border: none;
+  border-radius: 30px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #e85555;
+}
+
+#answer {
+  font-size: 24px;
+}

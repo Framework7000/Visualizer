@@ -1,119 +1,78 @@
 # CodeNext by GradeNext
 
-Write real Python and watch every line run.
+Write real Python and watch every line run. Made for grades 2 to 12.
 
 **[Try it live: codenext.gradenext.com](https://codenext.gradenext.com)**
 
 [![Bubble sort running one line at a time in CodeNext](docs/codenext.webp)](https://codenext.gradenext.com)
 
+## What is inside
 
-CodeNext is a web-based learning environment designed for students in grades 2 to 8. It allows learners to write real Python code on one side and watch its execution step-by-step like a video on the other side. Memory variables appear as visual boxes, array operations render as dynamic bar charts, and code execution is narrated in plain language.
+| Page | What it does |
+| --- | --- |
+| Studio | Type any Python and play it like a video: variables, bars that slide when they swap, dictionaries, grids, call trees, turtle drawings and charts. Always fits one screen. |
+| Challenges | 30 challenges in 6 topics with automatic checking, hints, stars and XP. |
+| My progress | Real XP, streak, minutes and topics. Saved on the device, and in the account when signed in (needs the server part in `docs/leaders-api.md`). |
+| Web Lab | HTML, CSS and JavaScript with a live preview, plus a small Java practice runner. |
+| Whiteboard, Files, Leaderboard | Plan, save and compare. |
 
-## Overview
+## How programs run
 
-Traditional coding environments show only the final output of a script, leaving the intermediate execution state invisible. CodeNext solves this by recording program state at every line of execution, allowing students to play, pause, rewind, and scrub through their code frame-by-frame.
+1. **Instant engine** (`src/lang`): starts immediately and works offline. Covers variables, loops, `if`, lists, dictionaries, f-strings, functions, recursion, list shortcuts, `random`, `math` and turtle.
+2. **Full Python engine** (`src/python`): real CPython in the browser through [Pyodide](https://pyodide.org). Used for everything the first engine does not know. Its files and about 150 real libraries are packed by `tools/python/pack.mjs` into `public/py` (run by `npm run build`, not stored in git).
+3. **Small practice versions** (`tools/python/libs`): PyTorch, TensorFlow, Keras, the AI libraries, tkinter, Streamlit and pygame, written for this site because the real ones cannot run in a web page.
 
-The project features two distinct learning environments:
+In the Studio, a program the instant engine does not know is sent to the full engine automatically. Both produce the same `Frame` objects (`src/lang/types.ts`), so everything animates the same way.
 
-- Learn Mode: A lightweight, deterministic execution engine tailored for teaching foundational programming concepts including variables, conditional branching, loops, and sorting algorithms.
-- Real Python Mode: Full Python 3.11 execution in the browser powered by WebAssembly (Pyodide). Supports standard libraries along with NumPy, Pandas, Matplotlib, and Scikit-Learn for data visualization.
+Known difference: the instant engine shows `10 / 2` as `5`; real Python shows `5.0`.
 
-## Key Features
-
-- Frame-by-Frame Execution: Full transport controls including play, pause, step forward, step backward, speed adjustment (0.5x to 4x), and timeline scrubbing.
-- Visual Memory Grid: Live inspection of active variables, data types, and scope.
-- Array & Pointer Visualization: Number arrays render as reactive bar graphs highlighting read, compare, and write operations during sorting algorithm execution.
-- Call Stack Tracking: Real-time visualization of function call stack frames and recursion depth.
-- Terminal Output Simulation: Streamed stdout logging aligned with execution line steps.
-- Light & Dark Theme Support: Tailored theme system optimized for readability and classroom usage.
-- Cross-Device Responsive Layout: Full support for desktop viewports and mobile devices with bottom navigation integration.
-
-## Supported Language Features (Learn Mode)
-
-Learn Mode supports a safe, structured subset of Python syntax:
-
-- Variables and arithmetic operations
-- String manipulation and formatted console output
-- List data structures with zero-based indexing
-- Conditional statements (if, elif, else) and boolean logic
-- Iteration constructs (for loops, range iterations, while loops)
-- Helper built-ins (len, range, append, min, max, sum, abs)
-
-## Project Structure
+## Code map
 
 ```
-visualiseGradeNext/
-├── public/                 Static assets and web icons
-├── src/
-│   ├── components/         Reusable UI components (Stage, CodeEditor, Player, TopBar, Sidebar)
-│   ├── lang/               Interpreter, tokenizer, parser, and AST frame generator
-│   ├── lib/                Firebase integration, audio synthesis, and utility helpers
-│   ├── modes/              LearnMode and PythonLab workspace interfaces
-│   ├── pages/              Application pages (Home, Dashboard, Exercises, Leaderboard, Workbench)
-│   ├── python/             Pyodide WebAssembly runner and example scripts
-│   ├── App.tsx             Primary routing and layout shell
-│   ├── main.tsx            Application entry point
-│   └── styles.css          Design system tokens and responsive stylesheet
-├── index.html              HTML template
-├── package.json            Project dependencies and build scripts
-└── vite.config.ts          Vite build configuration
+src/lang/         tokenizer, parser, interpreter, examples
+src/python/       Pyodide runner, step recorder, examples
+src/viz/          player, stage, bars, tree, turtle, editor
+src/challenges/   challenge list and the grader
+src/lib/          progress, login, sound, sharing
+src/pages/        one file per page
+src/codenext.css  the design (loaded after the older styles.css)
 ```
 
-## How the Visualizer Engine Works
+To add a challenge, add one entry to `src/challenges/data.ts`. The expected answers come from its `solution`, and the tests check that the solution passes and the starter does not.
 
-1. Lexical Analysis & Parsing: Code is tokenized line-by-line and converted into an Abstract Syntax Tree (AST).
-2. Snapshot Interpretation: The interpreter executes the AST up-front and generates an ordered sequence of Frame objects. Each frame captures the active line number, variable environment snapshot, array access markers (read/write/compare), call stack depth, and narration note.
-3. Reactive Frame Rendering: The UI consumes the pre-computed frame sequence, providing instantaneous time-travel scrubbing with zero runtime delay.
+## Run it
 
-## Getting Started
+```bash
+npm install
+npm run dev       # http://localhost:5173
+npm test          # compares the instant engine with python3 on your computer
+npm run build
+npm run deploy    # publishes dist/ to the gh-pages branch
+```
 
-### Prerequisites
+## Lessons and where they come from
 
-- Node.js version 18.0 or higher
-- npm (Node Package Manager)
+`src/lessons/data.ts` holds the lessons, grouped by course. Each `ref` names the rule it practises:
 
-### Local Installation
+- Texas grades 3-8: 19 TAC Chapter 126, Technology Applications (adopted 2022, in schools since 2024-25)
+- Texas Computer Science I, II, III: 19 TAC 127.789, 127.790 and 127.791
+- AP Computer Science Principles and AP Computer Science A: College Board course topics (AP CS A lessons are in Java)
+- UIL Computer Science: 2026-27 topic list (Java and Python lessons)
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/Framework7000/Visualizer.git
-   cd Visualizer
-   ```
+`npm test` runs every lesson and compares its output with real Python.
 
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
+## Java
 
-3. Start the development server:
-   ```bash
-   npm run dev
-   ```
+`src/java/translate.ts` turns the Java used in AP CS A and UIL into Python line by line, so the same engine animates it. Programs with
+their own classes run in the full Python engine. `tests/java/expected.json` holds the output of the real Java compiler; run
+`npx vite-node tests/java/record.ts` (needs `javac`) after changing a Java lesson.
 
-4. Open your browser and navigate to:
-   ```
-   http://localhost:5173
-   ```
+Known limits: whole numbers do not wrap around after 2,147,483,647, decimals of 10 million and more print as 10000000.0 instead of
+1.0E7, and Scanner input, Random objects, sets, enums, records, exceptions and overloaded methods are not supported. Each gives a clear message
+(except the first two).
 
-### Build and Deployment
+## Voice
 
-- Typecheck code:
-  ```bash
-  npm run typecheck
-  ```
-
-- Build production bundle:
-  ```bash
-  npm run build
-  ```
-
-- Deploy to GitHub Pages:
-  ```bash
-  npm run deploy
-  ```
-
-The production build will be output to the `dist/` directory and published to the `gh-pages` branch.
-
-## License
-
-Distributed under the MIT License. See LICENSE for more information.
+`public/voice` holds every sentence, recorded with the American voice "Heart" of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0).
+`src/lib/spoken.ts` decides what is said. After changing it, or adding lessons, run `npx vite-node tools/voice/sentences.ts out.json` and then
+`tools/voice/record.py`; only new sentences are recorded. A learner's own code uses the same recordings, with a plainer sentence where none fits.

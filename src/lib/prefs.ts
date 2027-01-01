@@ -1,7 +1,7 @@
 // Small helpers for theme, autosave, and share-by-link.
 
 export type Theme = 'light' | 'dark'
-export type ModeName = 'learn' | 'python'
+export type ModeName = 'learn' | 'python' | 'java'
 
 const THEME_KEY = 'gradenext:theme'
 
@@ -31,6 +31,10 @@ export function saveCode(mode: ModeName, code: string): void {
   safeSet(codeKey(mode), code)
 }
 
+const SOUND_KEY = 'gradenext:sound'
+export const loadSound = (): boolean => safeGet(SOUND_KEY) !== 'off'
+export const saveSound = (on: boolean): void => safeSet(SOUND_KEY, on ? 'on' : 'off')
+
 // ---- Share by link ----
 
 export interface SharedState {
@@ -54,7 +58,7 @@ export function readSharedState(): SharedState | null {
   try {
     const json = base64UrlDecode(m[1])
     const parsed = JSON.parse(json)
-    if ((parsed.mode === 'learn' || parsed.mode === 'python') && typeof parsed.code === 'string') {
+    if ((parsed.mode === 'learn' || parsed.mode === 'python' || parsed.mode === 'java') && typeof parsed.code === 'string') {
       return { mode: parsed.mode, code: parsed.code }
     }
   } catch {
