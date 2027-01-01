@@ -5,7 +5,7 @@ import { Frame, TreeNode } from '../lang/types'
 import { buildFrames, RawTrace } from './buildFrames'
 import type { Pyodide } from './engine'
 import type { Look, Press } from './ui'
-import { driveNow, setMade } from '../lib/drive'
+import { Brought, driveNow, setMade } from '../lib/drive'
 
 export interface PyRunResult {
   frames: Frame[] // step-by-step trace, for the animated visualiser
@@ -14,6 +14,7 @@ export interface PyRunResult {
   images: string[] // matplotlib charts, as PNG
   error: string | null
   errorLine: number | null
+  errorAt?: [string, number] // the place in another file of the project
   truncated: boolean // only the first part was recorded
   ui?: Look // the window, web page or game of this program
   waits?: boolean // it listens for clicks
@@ -24,7 +25,7 @@ export interface PyRunResult {
 }
 export interface Mistake { line: number | null; text: string }
 
-export interface RunOptions { answers?: string[]; seed?: number; presses?: Press[]; onStatus?: (msg: string) => void }
+export interface RunOptions { answers?: string[]; seed?: number; presses?: Press[]; extra?: Brought[]; onStatus?: (msg: string) => void }
 
 const HEAVY = /\b(sklearn|torch|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium)\b/
 const LOAD_ERROR = 'Python could not start. Check the internet and press Run again.'
@@ -70,11 +71,13 @@ function fire(why: Error) {
   jobs.clear()
   for (const j of all) { window.clearTimeout(j.timer); j.no(why) }
 }
+// The learner's files, and the other files of a project on top of them.
+const beside = (o: RunOptions) => (o.extra?.length ? [...driveNow().files.filter((f) => !o.extra!.some((x) => x.name === f.name)), ...o.extra] : driveNow().files)
 function send<T = string>(what: 'start' | 'run' | 'check' | 'try' | 'warm' | 'take', code: string, o: RunOptions = {}, limit = 30000): Promise<T> {
   return new Promise((ok, no) => {
     const id = ++count
     jobs.set(id, { ok, no, say: o.onStatus, limit })
-    hire().postMessage({ id, do: what, base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, presses: o.presses ?? [], files: driveNow().files })
+    hire().postMessage({ id, do: what, base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, presses: o.presses ?? [], files: beside(o) })
   })
 }
 
@@ -85,7 +88,7 @@ export function playPython(code: string, o: RunOptions, show: (now: { ui?: Look;
   const end = (e: Mistake | null) => { if (on) { on = false; over(e) } }
   jobs.set(id, { ok: (v) => end((JSON.parse(v) as { error: Mistake | null }).error), no: (e) => end({ text: e.message, line: null }), live: (s) => on && show(JSON.parse(s)), limit: 0 })
   const w = hire()
-  w.postMessage({ id, do: 'live', base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, files: driveNow().files })
+  w.postMessage({ id, do: 'live', base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, files: beside(o) })
   return { press: (p) => w.postMessage({ id, do: 'press', press: p }), stop: () => { if (on) { on = false; w.postMessage({ id, do: 'quiet' }) } } }
 }
 
@@ -116,7 +119,7 @@ export async function runPython(code: string, options: RunOptions = {}): Promise
     ready = true
     setMade(raw.files ?? [])
     const { frames, tree } = buildFrames(raw, raw.source, options.presses?.at(-1))
-    return { frames, tree, images: raw.images, output: raw.output, ui: raw.ui >= 0 ? JSON.parse(raw.uis[raw.ui]) as Look : undefined, waits: raw.waits, play: raw.play, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, wrong: raw.error ? raw.wrong ?? [] : [] }
+    return { frames, tree, images: raw.images, output: raw.output, ui: raw.ui >= 0 ? JSON.parse(raw.uis[raw.ui]) as Look : undefined, waits: raw.waits, play: raw.play, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, errorAt: raw.error?.at, wrong: raw.error ? raw.wrong ?? [] : [] }
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e)
     return { ...none, broken: text !== STUCK, error: /^(stopped|This program)/.test(text) ? text : LOAD_ERROR }

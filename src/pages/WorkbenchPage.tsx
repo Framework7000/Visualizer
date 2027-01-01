@@ -1,991 +1,272 @@
+// The Workbench: build whole projects. Websites show live next to their code;
+// Python and Java projects run for real.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Divider from '../components/Divider'
+import Icon, { IconName } from '../components/icons'
+import Picker, { Choice } from '../components/Picker'
+import { DropAnywhere } from '../components/Side'
 import { useAuth } from '../lib/auth'
-import { useState, useRef, useEffect } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { download } from '../lib/drive'
+import { plain as inWords } from '../lib/plain'
+import { addMinutes } from '../lib/progress'
+import { zip } from '../lib/zip'
+import AppWindow from '../viz/AppWindow'
+import type { Playback } from '../viz/usePlayback'
+import VizPanel from '../viz/VizPanel'
+import Pad, { Mark, PadHandle } from '../workbench/Pad'
+import { allProjects, asUrl, blank, bytesOf, changed, Doc, dropProject, isStarter, isText, keepProject, Kind, MAIN, Project, starter, starters } from '../workbench/projects'
+import Preview from '../workbench/Preview'
+import { unclosed } from '../workbench/say'
+import { joined, useProgram } from '../workbench/useProgram'
 
-type WorkbenchMode =
-  | 'webdev'
-  | 'python'
-  | 'pythongui'
-  | 'javagui'
-  | 'scratch'
-  | 'whiteboard'
-
-const STARTER_HTML = `<!-- HTML structure for Web Development -->
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GradeNext Project</title>
-</head>
-<body>
-  <h1>GradeNext Web Workbench</h1>
-  <p>Build HTML, CSS, and JavaScript applications live in browser.</p>
-  <button onclick="greet()">Click to Interact</button>
-  <div id="output">Click the button above to see live JavaScript output!</div>
-</body>
-</html>`
-
-const STARTER_CSS = `/* CSS Styling */
-body {
-  font-family: 'Inter', system-ui, sans-serif;
-  background: #0E1220;
-  color: #e2e8f0;
-  padding: 32px;
-  margin: 0;
+const KINDS: Choice[] = [
+  { id: 'web', title: 'Website', sub: 'HTML, CSS and JavaScript', icon: 'web', color: '#8B5CF6' },
+  { id: 'python', title: 'Python', sub: 'Programs, windows and games', icon: 'learn', color: '#0EA5E9' },
+  { id: 'java', title: 'Java', sub: 'For high school', icon: 'cup', color: '#F97316' },
+]
+type Chip = [label: string, code: string, color: string]
+const CHIPS: Record<string, Chip[]> = {
+  html: [
+    ['heading', '<h2>My heading</h2>', 'c1'], ['text', '<p>Some words.</p>', 'c1'], ['button', '<button id="go">Go</button>', 'c5'], ['link', '<a href="https://example.com">A link</a>', 'c3'], ['picture', '<img src="picture.png" alt="A picture" width="200">', 'c4'],
+    ['list', '<ul>\n  <li>One</li>\n  <li>Two</li>\n</ul>', 'c2'], ['input', '<input id="name" placeholder="Your name">', 'c5'], ['box', '<div class="box">\n  Inside the box\n</div>', 'c6'], ['table', '<table>\n  <tr><th>Name</th><th>Points</th></tr>\n  <tr><td>Ana</td><td>12</td></tr>\n</table>', 'c2'],
+  ],
+  css: [
+    ['color', 'h1 {\n  color: #8b5cf6;\n}', 'c5'], ['background', 'body {\n  background: #fff3d6;\n}', 'c4'], ['size', 'h1 {\n  font-size: 48px;\n}', 'c1'], ['center', 'body {\n  text-align: center;\n}', 'c3'], ['round box', '.box {\n  padding: 20px;\n  border-radius: 16px;\n  background: #e7f5ff;\n}', 'c6'],
+    ['side by side', '.row {\n  display: flex;\n  gap: 16px;\n}', 'c3'], ['hover', 'button:hover {\n  transform: scale(1.08);\n}', 'c2'], ['animation', '@keyframes jump {\n  50% { transform: translateY(-20px); }\n}\n\nh1 {\n  animation: jump 1s infinite;\n}', 'c4'],
+  ],
+  js: [
+    ['show', 'console.log("Hello");', 'c1'], ['variable', 'let score = 0;', 'c2'], ['click', 'document.getElementById("go").onclick = () => {\n  console.log("Clicked");\n};', 'c5'], ['change words', 'document.querySelector("h1").textContent = "New words";', 'c5'],
+    ['if / else', 'if (score > 5) {\n  console.log("Big");\n} else {\n  console.log("Small");\n}', 'c4'], ['repeat', 'for (let i = 1; i <= 5; i++) {\n  console.log(i);\n}', 'c3'], ['function', 'function greet(name) {\n  return "Hi " + name;\n}', 'c6'], ['timer', 'setInterval(() => {\n  console.log("tick");\n}, 1000);', 'c3'], ['random', 'const dice = Math.floor(Math.random() * 6) + 1;', 'c2'],
+  ],
+  py: [['print', 'print("Hello")', 'c1'], ['ask', 'name = input("Your name: ")', 'c1'], ['variable', 'score = 10', 'c2'], ['list', 'nums = [5, 2, 8]', 'c2'], ['repeat', 'for i in range(5):\n    print(i)', 'c3'], ['if / else', 'if score > 5:\n    print("Big")\nelse:\n    print("Small")', 'c4'], ['function', 'def greet(name):\n    return "Hi " + name', 'c5'], ['class', 'class Pet:\n    def __init__(self, name):\n        self.name = name', 'c6']],
+  java: [['print', 'System.out.println("Hello");', 'c1'], ['int', 'int score = 10;', 'c2'], ['String', 'String word = "Texas";', 'c2'], ['array', 'int[] nums = {5, 2, 8};', 'c2'], ['for', 'for (int i = 0; i < 5; i++) {\n    System.out.println(i);\n}', 'c3'], ['if / else', 'if (score > 5) {\n    System.out.println("Big");\n} else {\n    System.out.println("Small");\n}', 'c4']],
 }
-
-h1 {
-  background: linear-gradient(135deg, #8E5BFF, #38BDF8);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  font-size: 2.2rem;
-}
-
-button {
-  background: linear-gradient(135deg, #8E5BFF, #38BDF8);
-  color: white;
-  border: none;
-  padding: 12px 24px;
-  border-radius: 10px;
-  cursor: pointer;
-  font-size: 15px;
-  font-weight: 700;
-  transition: transform 0.2s;
-}
-
-button:hover {
-  transform: scale(1.04);
-}
-
-#output {
-  margin-top: 20px;
-  padding: 16px;
-  background: rgba(255,255,255,0.05);
-  border: 1px solid rgba(255,255,255,0.1);
-  border-radius: 12px;
-  min-height: 48px;
-  font-size: 15px;
-}`
-
-const STARTER_JS = `// JavaScript Logic
-function greet() {
-  const name = prompt('What is your name?') || 'Student';
-  document.getElementById('output').textContent =
-    \`Welcome to GradeNext, \${name}!\`;
-}
-
-console.log('GradeNext Web Workbench loaded successfully.');`
-
-const JAVA_STUB = `// Java GUI Application
-public class Main {
-    public static void main(String[] args) {
-        System.out.println("Hello, GradeNext Java Workbench!");
-
-        int n = 10;
-        int a = 0, b = 1;
-        System.out.print("Fibonacci series: ");
-        for (int i = 0; i < n; i++) {
-            System.out.print(a + " ");
-            int temp = a + b;
-            a = b;
-            b = temp;
-        }
-        System.out.println();
-    }
-}
-`
-
-function escapeHtml(str: string) {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
-
-// Clean Tokenizing Syntax Color Highlighter Function
-function highlightCode(code: string, lang: 'html' | 'css' | 'java' | 'js'): string {
-  if (!code) return ''
-
-  if (lang === 'html') {
-    return code.replace(/(<!--[\s\S]*?-->)|(<!DOCTYPE[\s\S]*?>)|(<[^>]+>)|([^<]+)/gi, (_, comment, doctype, tag, text) => {
-      if (comment) return `<span class="syn-comment">${escapeHtml(comment)}</span>`
-      if (doctype) return `<span class="syn-doctype">${escapeHtml(doctype)}</span>`
-      if (tag) {
-        const isClosing = tag.startsWith('</')
-        const cleanInside = tag.replace(/^<\/|^</, '').replace(/>$/, '').trim()
-        const spaceIdx = cleanInside.indexOf(' ')
-
-        let tagName = cleanInside
-        let attrsStr = ''
-
-        if (spaceIdx !== -1) {
-          tagName = cleanInside.substring(0, spaceIdx)
-          attrsStr = cleanInside.substring(spaceIdx)
-        }
-
-        const escTagName = escapeHtml(tagName)
-        let escAttrs = escapeHtml(attrsStr)
-
-        escAttrs = escAttrs
-          .replace(/(&quot;[\s\S]*?&quot;|&apos;[\s\S]*?&apos;)/g, '<span class="syn-string">$1</span>')
-          .replace(/\b([a-zA-Z0-9_-]+)(?==)/g, '<span class="syn-attr">$1</span>')
-
-        const openBracket = isClosing ? '&lt;/' : '&lt;'
-        const closeBracket = '&gt;'
-
-        return `<span class="syn-bracket">${openBracket}</span><span class="syn-tag">${escTagName}</span>${escAttrs}<span class="syn-bracket">${closeBracket}</span>`
-      }
-      return escapeHtml(text || '')
-    })
-  }
-
-  if (lang === 'css') {
-    return code.replace(/(\/\*[\s\S]*?\*\/)|("[\s\S]*?"|'[\s\S]*?')|([a-zA-Z0-9_-]+)(?=\s*:)|(^[^{}\n]+)(?=\{)|(#[a-fA-F0-9]{3,8}|\d+px|\d+rem|\d+%)/gm,
-      (_, comment, str, prop, sel, val) => {
-        if (comment) return `<span class="syn-comment">${escapeHtml(comment)}</span>`
-        if (str || val) return `<span class="syn-string">${escapeHtml(str || val)}</span>`
-        if (prop) return `<span class="syn-property">${escapeHtml(prop)}</span>`
-        if (sel) return `<span class="syn-selector">${escapeHtml(sel)}</span>`
-        return escapeHtml(_)
-      })
-  }
-
-  if (lang === 'js' || lang === 'java') {
-    const kwSet = new Set(['function', 'const', 'let', 'var', 'return', 'if', 'else', 'for', 'while', 'public', 'class', 'static', 'void', 'int', 'double', 'float', 'new', 'import', 'package', 'try', 'catch', 'true', 'false', 'null'])
-    const builtinSet = new Set(['console', 'document', 'window', 'System', 'Math', 'Array', 'Object', 'String', 'prompt', 'alert'])
-
-    return code.replace(/(\/\/.*|\/\*[\s\S]*?\*\/)|("[\s\S]*?"|'[\s\S]*?'|`[\s\S]*?`)|(\b\d+\b)|([a-zA-Z_$][a-zA-Z0-9_$]*)/g,
-      (match, comment, str, num, ident) => {
-        if (comment) return `<span class="syn-comment">${escapeHtml(comment)}</span>`
-        if (str) return `<span class="syn-string">${escapeHtml(str)}</span>`
-        if (num) return `<span class="syn-number">${escapeHtml(num)}</span>`
-        if (ident) {
-          if (kwSet.has(ident)) return `<span class="syn-keyword">${escapeHtml(ident)}</span>`
-          if (builtinSet.has(ident)) return `<span class="syn-builtin">${escapeHtml(ident)}</span>`
-        }
-        return escapeHtml(match)
-      })
-  }
-
-  return escapeHtml(code)
-}
-
-// Code Editor Block with Line Numbers & Synchronized Smooth Scrollbars
-function CodeEditorBlock({
-  code,
-  onChange,
-  lang,
-}: {
-  code: string
-  onChange: (val: string) => void
-  lang: 'html' | 'css' | 'js' | 'java'
-}) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const preRef = useRef<HTMLPreElement>(null)
-  const linesRef = useRef<HTMLDivElement>(null)
-
-  const lines = code.split('\n')
-
-  function handleScroll() {
-    if (textareaRef.current) {
-      const { scrollTop, scrollLeft } = textareaRef.current
-      if (preRef.current) {
-        preRef.current.scrollTop = scrollTop
-        preRef.current.scrollLeft = scrollLeft
-      }
-      if (linesRef.current) {
-        linesRef.current.scrollTop = scrollTop
-      }
-    }
-  }
-
-  return (
-    <div className="wb-accordion-body">
-      <div ref={linesRef} className="wb-line-numbers">
-        {lines.map((_, i) => (
-          <div key={i}>{i + 1}</div>
-        ))}
-        <div style={{ height: '60px' }} />
-      </div>
-      <div className="wb-code-editor-wrap">
-        <pre
-          ref={preRef}
-          className="wb-code-highlight"
-          dangerouslySetInnerHTML={{ __html: highlightCode(code, lang) + '\n\n\n' }}
-        />
-        <textarea
-          ref={textareaRef}
-          className="wb-accordion-textarea"
-          value={code}
-          onChange={(e) => onChange(e.target.value)}
-          onScroll={handleScroll}
-          spellCheck={false}
-        />
-      </div>
-    </div>
-  )
-}
-
-// A small practice runner for beginner Java: variables, + in println, and simple
-// counting loops. It is not a Java compiler, so it says so when it meets a line
-// it cannot run instead of pretending the program worked.
-function runJavaCompiler(code: string): string[] {
-  const vars: Record<string, string | number> = {}
-  const out: string[] = []
-  const lines = code.split('\n').map((l) => l.replace(/\/\/.*$/, '').trim())
-  class Stop extends Error {}
-  const stop = (n: number): never => {
-    throw new Stop(`Line ${n + 1} is more than this practice runner can do: ${lines[n]}`)
-  }
-  const value = (text: string, n: number): string | number => {
-    const parts = text.match(/"(?:\\.|[^"])*"|[^+]+/g)?.map((p) => p.trim()).filter(Boolean) ?? []
-    const vals = parts.map((p) => {
-      if (/^".*"$/.test(p)) return p.slice(1, -1)
-      if (/^-?\d+(\.\d+)?$/.test(p)) return Number(p)
-      if (p in vars) return vars[p]
-      if (/^\w+(\s*\*\s*\w+){2,}$/.test(p)) return p.split('*').reduce((x, y) => x * Number(vars[y.trim()] ?? y), 1)
-      const m = /^(\w+)\s*([*/%-])\s*(\w+)$/.exec(p)
-      const num = (x: string) => (/^\d+$/.test(x) ? Number(x) : typeof vars[x] === 'number' ? (vars[x] as number) : (stop(n) as never))
-      if (!m) return stop(n)
-      const [a, b] = [num(m[1]), num(m[3])]
-      return m[2] === '*' ? a * b : m[2] === '-' ? a - b : m[2] === '%' ? a % b : Math.trunc(a / b)
-    })
-    if (vals.length === 0) return ''
-    return vals.reduce((a, b) => (typeof a === 'number' && typeof b === 'number' ? a + b : `${a}${b}`))
-  }
-  const block = (from: number): number => {
-    for (let n = from; n < lines.length; n++) {
-      const line = lines[n]
-      let m: RegExpExecArray | null
-      if (!line || line === '{' || /^(public|class|import|package)\b/.test(line)) continue
-      if (line === '}') return n
-      if ((m = /^System\.out\.print(ln)?\s*\((.*)\)\s*;$/.exec(line))) {
-        const text = String(m[2] ? value(m[2], n) : '')
-        if (m[1] || out.length === 0) out.push(text)
-        else out[out.length - 1] += text
-      } else if ((m = /^(?:int|double)\s+(\w+\s*=\s*[\w.-]+(?:\s*,\s*\w+\s*=\s*[\w.-]+)+);$/.exec(line))) {
-        for (const part of m[1].split(',')) {
-          const [name, v] = part.split('=').map((x) => x.trim())
-          vars[name] = value(v, n)
-        }
-      } else if ((m = /^(?:(?:int|double|String)\s+)?(\w+)\s*=\s*([^=].*);$/.exec(line))) vars[m[1]] = value(m[2], n)
-      else if ((m = /^(\w+)\s*\+=\s*(.+);$/.exec(line)) && m[1] in vars) vars[m[1]] = (vars[m[1]] as number) + (value(m[2], n) as number)
-      else if ((m = /^(\w+)\+\+;$/.exec(line)) && typeof vars[m[1]] === 'number') vars[m[1]] = (vars[m[1]] as number) + 1
-      else if ((m = /^for\s*\(\s*int\s+(\w+)\s*=\s*(\w+)\s*;\s*\1\s*(<=?)\s*(\w+)\s*;\s*\1\+\+\s*\)\s*\{$/.exec(line))) {
-        const [, name, start, op, end] = m
-        const first = Number(value(start, n))
-        const last = Number(value(end, n)) - (op === '<' ? 1 : 0)
-        if (last - first > 1000) stop(n)
-        let close = n
-        for (let depth = 1, k = n + 1; k < lines.length; k++) {
-          depth += (lines[k].match(/\{/g)?.length ?? 0) - (lines[k].match(/\}/g)?.length ?? 0)
-          if (depth === 0) { close = k; break }
-        }
-        if (close === n) stop(n)
-        for (let i = first; i <= last; i++) {
-          vars[name] = i
-          block(n + 1)
-        }
-        n = close
-      } else stop(n)
-    }
-    return lines.length
-  }
-  try {
-    block(0)
-    return out.length ? out : ['(This program printed nothing.)']
-  } catch (e) {
-    return [...out, e instanceof Stop ? e.message : 'This program could not run.']
-  }
-}
+const ext = (n: string) => n.split('.').pop()!.toLowerCase()
+const TINT: Record<string, string> = { html: '#F97352', css: '#38A9F8', js: '#F5B301', py: '#3E9BE0', java: '#F97316', json: '#F5A524', csv: '#22C58B' }
+const KEY = 'gradenext:bench'
+const last = (): { kind: Kind; open: Partial<Record<Kind, string>>; live: boolean } => { try { return { kind: 'web', open: {}, live: true, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return { kind: 'web', open: {}, live: true } } }
+const still: Omit<Playback, 'index'> = { playing: false, speed: 1, voice: false, stepMs: 850, seek: () => {}, step: () => {}, toggle: () => {}, play: () => {}, reset: () => {}, setSpeed: () => {}, setVoice: () => {} }
 
 export default function WorkbenchPage() {
-  const navigate = useNavigate()
-  const [wbMode, setWbMode] = useState<WorkbenchMode>('webdev')
-  const [activeWebTab, setActiveWebTab] = useState<'html' | 'css' | 'js' | 'split'>('html')
+  const [start] = useState(last)
+  const [mine, setMine] = useState<Project[] | null>(null)
+  const [project, setProject] = useState<Project>(() => starter(start.open[start.kind] && isStarter(start.open[start.kind]!) ? start.open[start.kind]! : starters(start.kind)[0].id))
+  const [file, setFile] = useState(MAIN[start.kind])
+  const [page, setPage] = useState('index.html')
+  const [live, setLive] = useState(start.live)
+  const [turn, setTurn] = useState(0)
+  const [pick, setPick] = useState(false)
+  const [marks, setMarks] = useState<Mark[]>([])
+  const [pane, setPane] = useState<'code' | 'watch'>('code')
+  const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null)
+  const [naming, setNaming] = useState<{ what: 'new' | 'project' | 'file' | 'newfile'; text: string } | null>(null)
+  const [menu, setMenu] = useState<'' | 'add' | 'file'>('')
+  const pad = useRef<PadHandle>(null), up = useRef<HTMLInputElement>(null)
+  const { kind, files } = project
+  const { allowed, may } = useAuth()
+  const program = useProgram(kind, files, project.id)
+  const say = useCallback((text: string, undo?: () => void) => setToast({ text, undo }), [])
+  useEffect(() => { if (!toast) return; const t = window.setTimeout(() => setToast(null), toast.undo ? 6000 : 2400); return () => window.clearTimeout(t) }, [toast])
 
-  // Web Dev Accordions
-  const [openHtml, setOpenHtml] = useState(true)
-  const [openCss, setOpenCss] = useState(false)
-  const [openJs, setOpenJs] = useState(false)
+  // ---- Projects ----
+  const show = useCallback((p: Project) => {
+    setProject(p)
+    setFile(p.files.find((f) => f.name === MAIN[p.kind])?.name ?? p.files[0].name)
+    setPage(p.files.find((f) => f.name.endsWith('.html'))?.name ?? 'index.html')
+    setMarks([])
+    setPick(false)
+    setMenu('')
+  }, [])
+  useEffect(() => { void allProjects().then((list) => { setMine(list); const was = list.find((p) => p.id === start.open[start.kind]) ?? list.find((p) => p.id === 'older' && start.kind === 'web' && !start.open.web); if (was) show(was) }) }, [show, start])
+  const openIds = useRef(start.open)
+  useEffect(() => { openIds.current = { ...openIds.current, [kind]: project.id }; try { localStorage.setItem(KEY, JSON.stringify({ kind, open: openIds.current, live })) } catch { /* private mode */ } }, [kind, project.id, live])
+  const find = (id: string) => mine?.find((p) => p.id === id) ?? starter(id)
+  // Every change is kept by itself.
+  const touched = useRef(false)
+  const change = useCallback((next: (p: Project) => Project) => { touched.current = true; setProject((p) => ({ ...next(p), at: Date.now() })) }, [])
+  useEffect(() => {
+    if (!touched.current) return
+    const save = () => {
+      touched.current = false
+      setMine((m) => [project, ...(m ?? []).filter((p) => p.id !== project.id)])
+      void keepProject(project)
+    }
+    const t = window.setTimeout(save, 350)
+    return () => { window.clearTimeout(t); if (touched.current) void keepProject(project) }
+  }, [project])
+  const edit = useCallback((name: string, text: string) => change((p) => ({ ...p, files: p.files.map((f) => (f.name === name ? { ...f, text } : f)) })), [change])
 
-  // Code state
-  const [html, setHtml] = useState(STARTER_HTML)
-  const [css, setCss] = useState(STARTER_CSS)
-  const [js, setJs] = useState(STARTER_JS)
-  const [java, setJava] = useState(JAVA_STUB)
-
-  // Project Tab Title State
-  const [projectName, setProjectName] = useState('Untitled')
-
-  // Modals & Menu States
-  const [showFilesMenu, setShowFilesMenu] = useState(false)
-  const [showOptionsMenu, setShowOptionsMenu] = useState(false)
-  const [showProTipsModal, setShowProTipsModal] = useState(false)
-  const [showTabMoreMenu, setShowTabMoreMenu] = useState(false)
-  const [toastMessage, setToastMessage] = useState<string | null>(null)
-
-  // Output execution & compilation state
-  const [hasRun, setHasRun] = useState(false)
-  const [running, setRunning] = useState(false)
-  const [compilingMessage, setCompilingMessage] = useState('Running…')
-  const [javaLogs, setJavaLogs] = useState<string[]>([])
-
-  const containerRef = useRef<HTMLDivElement>(null)
-  const [preview, setPreview] = useState('')
-
-  // Trigger Toast Notification
-  function showToast(msg: string) {
-    setToastMessage(msg)
-    setTimeout(() => setToastMessage(null), 3000)
+  const own = (mine ?? []).filter((p) => p.kind === kind && !isStarter(p.id))
+  const choices: Choice[] = [
+    ...own.map((p) => ({ id: p.id, title: p.name, sub: 'My project', color: '#10B981', icon: 'pen' as IconName })),
+    ...starters(kind),
+  ]
+  const goKind = (k: Kind) => { if (k !== kind) { const id = openIds.current[k]; show(id && (isStarter(id) || mine?.some((p) => p.id === id)) ? find(id) : starter(starters(k)[0].id)) } }
+  const removeProject = () => {
+    const gone = project
+    setMine((m) => (m ?? []).filter((p) => p.id !== gone.id))
+    void dropProject(gone.id)
+    show(starter(starters(kind)[0].id))
+    say(`${gone.name} is deleted`, () => { setMine((m) => [gone, ...(m ?? [])]); void keepProject(gone); show(gone) })
   }
 
-  // Save Project to LocalStorage
-  function handleSaveProject() {
-    try {
-      const projectData = { projectName, wbMode, html, css, js, java, savedAt: new Date().toISOString() }
-      localStorage.setItem('gradenext_workbench_saved', JSON.stringify(projectData))
-      showToast(`Saved "${projectName}" on this device`)
-    } catch {
-      showToast('This browser did not allow saving.')
-    }
+  // ---- Files ----
+  const now = files.find((f) => f.name === file) ?? files[0]
+  const add = useCallback(async (list: { name: string; data: Blob }[]) => {
+    const fresh: Doc[] = await Promise.all(list.filter((f) => f.data.size < 2e7).map(async (f) => (isText(f.name) ? { name: f.name.split('/').pop()!, text: await f.data.text() } : { name: f.name.split('/').pop()!, url: await asUrl(f.data) })))
+    if (!fresh.length) { say('That file is too big. Up to 20 MB.'); return }
+    change((p) => ({ ...p, files: [...p.files.filter((f) => !fresh.some((x) => x.name === f.name)), ...fresh] }))
+    setFile(fresh[0].name)
+    say(fresh.length === 1 ? `${fresh[0].name} is ready` : `${fresh.length} files are ready`)
+  }, [change, say])
+  const removeFile = (d: Doc) => {
+    const was = files
+    change((p) => ({ ...p, files: p.files.filter((f) => f !== d) }))
+    if (file === d.name) setFile(MAIN[kind])
+    if (page === d.name) setPage('index.html')
+    say(`${d.name} is deleted`, () => { change((p) => ({ ...p, files: was })); setFile(d.name) })
   }
-
-  // Toggle Fullscreen Mode
-  function handleToggleFullscreen() {
-    if (!document.fullscreenElement) {
-      containerRef.current?.requestFullscreen().catch(() => {})
-      showToast('Entered Fullscreen mode')
-    } else {
-      document.exitFullscreen().catch(() => {})
-      showToast('Exited Fullscreen mode')
+  const named = (e: React.FormEvent) => {
+    e.preventDefault()
+    const n = naming!, text = n.text.trim()
+    if (!text) return
+    if (n.what === 'new') { const p = blank(kind, text); setMine((m) => [p, ...(m ?? [])]); void keepProject(p); show(p) }
+    else if (n.what === 'project') change((p) => ({ ...p, name: text }))
+    else {
+      const other = { web: 'html', python: 'py', java: 'java' }[kind], name = text.replace(/[\\/:*?"<>|]/g, '').replace(/^\.+/, '') + (/\.\w+$/.test(text) ? '' : `.${other}`)
+      if (files.some((f) => f.name === name && f !== (n.what === 'file' ? now : null))) { say('There is already a file with this name'); return }
+      if (n.what === 'file') {
+        change((p) => ({ ...p, files: p.files.map((f) => (f === now ? { ...f, name } : f)) }))
+        if (page === now.name) setPage(name)
+      } else {
+        const stem = name.replace(/\.\w+$/, ''), text0 = ext(name) === 'html' ? blank('web', stem).files[0].text!.replace('\n\n  <script src="script.js"></script>', '') : ext(name) === 'java' ? `public class ${stem} {\n\n}\n` : ''
+        change((p) => ({ ...p, files: [...p.files, { name, text: text0 }] }))
+        if (ext(name) === 'html') setPage(name)
+      }
+      setFile(name)
     }
+    setNaming(null)
   }
+  const openFile = (name: string) => { setFile(name); setMenu(''); if (name.endsWith('.html')) setPage(name) }
+  const goTo = useCallback((name: string, line: number) => { setPane('code'); setFile(name); window.setTimeout(() => pad.current?.goTo(line), 40) }, [])
 
-  // New File / Reset Project
-  function handleNewFile() {
-    if (confirm('Create a new project file? This will reset your current unsaved edits.')) {
-      setHtml(STARTER_HTML)
-      setCss(STARTER_CSS)
-      setJs(STARTER_JS)
-      setJava(JAVA_STUB)
-      setProjectName('Untitled Project')
-      setHasRun(false)
-      showToast('New project template loaded!')
-    }
-  }
+  useEffect(() => { document.querySelector('.bx-tabs [aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [now.name])
 
-  // Download Code File (.html)
-  function handleDownloadCode() {
-    const combined = html
-      .replace('</head>', `<style>${css}</style></head>`)
-      .replace('</body>', `<script>${js}</script></body>`)
-    
-    const blob = new Blob([combined], { type: 'text/html' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${projectName.toLowerCase().replace(/\s+/g, '_')}.html`
-    a.click()
-    URL.revokeObjectURL(url)
-    setShowOptionsMenu(false)
-    showToast('Downloaded project HTML file!')
-  }
-
-  // Format Code Indentation
-  function handleFormatCode() {
-    function formatStr(s: string) {
-      return s
-        .split('\n')
-        .map((line) => line.trimEnd())
-        .join('\n')
-    }
-    setHtml(formatStr(html))
-    setCss(formatStr(css))
-    setJs(formatStr(js))
-    setJava(formatStr(java))
-    setShowOptionsMenu(false)
-    showToast('Code formatted cleanly!')
-  }
-
-  // Handle Mode Selection Dropdown
-  function handleModeChange(mode: WorkbenchMode) {
-    if (mode === 'whiteboard') {
-      navigate('/whiteboard')
-      return
-    }
-    if (mode === 'python') {
-      navigate('/visualiser', { state: { mode: 'python', example: 'basics' } })
-      return
-    }
-    setWbMode(mode)
-    setHasRun(false)
-  }
-
-function buildCombinedWebHtml(htmlCode: string, cssCode: string, jsCode: string): string {
-  const hasHead = htmlCode.includes('</head>')
-  const hasBody = htmlCode.includes('</body>')
-
-  if (hasHead && hasBody) {
-    let res = htmlCode
-    if (!res.includes('<style>') && cssCode.trim()) {
-      res = res.replace('</head>', `<style>\n${cssCode}\n</style></head>`)
-    }
-    if (!res.includes('<script>') && jsCode.trim()) {
-      res = res.replace('</body>', `<script>\n${jsCode}\n</script></body>`)
-    }
-    return res
-  }
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <style>
-    ${cssCode}
-  </style>
-</head>
-<body>
-  ${htmlCode}
-  <script>
-    ${jsCode}
-  </script>
-</body>
-</html>`
-}
-
-  // Execute Web Dev Preview with Compilation Loading Animation
-  const { allowed } = useAuth()
-  function handleRun() {
+  // ---- Running, tidying, downloading ----
+  const { start: go } = program
+  const run = useCallback(() => {
     if (!allowed()) return
-    setRunning(true)
-    setHasRun(true)
-    setCompilingMessage(wbMode === 'javagui' ? 'Running…' : 'Building HTML/CSS/JS Application…')
-
-    if (wbMode === 'webdev') {
-      setTimeout(() => {
-        setPreview(buildCombinedWebHtml(html, css, js))
-        setRunning(false)
-      }, 400)
-    } else if (wbMode === 'javagui') {
-      setTimeout(() => {
-        const logs = runJavaCompiler(java)
-        setJavaLogs(logs)
-        setRunning(false)
-      }, 400)
-    } else {
-      setRunning(false)
-    }
-  }
-
-  // Bring back the last saved project
-  useEffect(() => {
+    addMinutes(0.1)
+    setPane('watch')
+    if (kind === 'web') setTurn((t) => t + 1)
+    else go()
+  }, [allowed, kind, go])
+  const tidy = useCallback(async () => {
+    const list = files.filter((f) => f.text !== undefined && /^(html|css|js|json)$/.test(ext(f.name)))
     try {
-      const saved = JSON.parse(localStorage.getItem('gradenext_workbench_saved') ?? 'null')
-      if (!saved) return
-      if (typeof saved.html === 'string') setHtml(saved.html)
-      if (typeof saved.css === 'string') setCss(saved.css)
-      if (typeof saved.js === 'string') setJs(saved.js)
-      if (typeof saved.java === 'string') setJava(saved.java)
-      if (typeof saved.projectName === 'string') setProjectName(saved.projectName)
-    } catch { /* nothing saved yet */ }
-  }, [])
-
-  function handleCopyAll() {
-    let textToCopy = ''
-    if (wbMode === 'webdev') textToCopy = `/* HTML */\n${html}\n\n/* CSS */\n${css}\n\n/* JS */\n${js}`
-    else if (wbMode === 'javagui') textToCopy = java
-    navigator.clipboard.writeText(textToCopy)
-    showToast('All code copied to clipboard!')
-  }
-
-  function handleClearAll() {
-    if (wbMode === 'webdev') {
-      setHtml('')
-      setCss('')
-      setJs('')
-    } else if (wbMode === 'javagui') {
-      setJava('')
+      const [{ format }, ...plugins] = await Promise.all([import('prettier/standalone'), import('prettier/plugins/html'), import('prettier/plugins/postcss'), import('prettier/plugins/babel'), import('prettier/plugins/estree')])
+      const done = new Map<string, string>()
+      for (const f of list) if (f.text!.trim()) {
+        const neat = await format(f.text!, { filepath: f.name, plugins: plugins as never, printWidth: 100, htmlWhitespaceSensitivity: 'ignore' })
+        done.set(f.name, ext(f.name) === 'html' ? neat.replace(/^<!doctype/, '<!DOCTYPE').replace(/(<(?:meta|link|img|input|br|hr|source)\b[^>]*?) \/>/g, '$1>') : neat)
+      }
+      change((p) => ({ ...p, files: p.files.map((f) => (done.has(f.name) && done.get(f.name) !== f.text ? { ...f, text: done.get(f.name) } : f)) }))
+      say('All tidy')
+    } catch (e) {
+      const at = (e as { loc?: { start?: { line: number } } }).loc?.start?.line
+      say(at ? `Fix line ${at} first` : 'Fix the mistake first')
     }
-    showToast('Cleared editor code!')
+  }, [files, change, say])
+  const save = () => {
+    const name = project.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'project'
+    if (files.length === 1) download(files[0].name, new Blob([bytesOf(files[0]) as BlobPart]))
+    else download(`${name}.zip`, new Blob([zip(files.map((f) => [`${name}/${f.name}`, bytesOf(f)])) as BlobPart], { type: 'application/zip' }))
   }
-
-  // Close menus on outside click
   useEffect(() => {
-    function handleClickOutside() {
-      setShowFilesMenu(false)
-      setShowOptionsMenu(false)
-      setShowTabMoreMenu(false)
-    }
-    window.addEventListener('click', handleClickOutside)
-    return () => window.removeEventListener('click', handleClickOutside)
-  }, [])
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); say('Saved') } }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [say])
+  useEffect(() => { if (!menu) return; const off = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.bx-tabs')) setMenu('') }; window.addEventListener('pointerdown', off); return () => window.removeEventListener('pointerdown', off) }, [menu])
+
+  // ---- What is wrong ----
+  const open = useMemo(() => (kind === 'web' ? files.filter((f) => f.name.endsWith('.html')).flatMap(unclosed) : []), [kind, files])
+  const { ran } = program
+  const from = ran?.errorAt ? { file: ran.errorAt[0], line: ran.errorAt[1] } : ran?.errorLine ? joined(kind, files).file(ran.errorLine) : null
+  const fault = ran?.error ? { ...(from ?? { file: '', line: 0 }), why: inWords(ran.error, files.find((f) => f.name === from?.file)?.text?.split('\n')[(from?.line ?? 1) - 1] ?? '') } : null
+  const seen = useMemo<Mark[]>(() => (kind === 'web' ? [...marks, ...open] : fault?.line ? [{ file: fault.file, line: fault.line, text: 'This line is wrong' }] : []), [kind, marks, open, fault?.file, fault?.line]) // eslint-disable-line react-hooks/exhaustive-deps
+  const bad = (name: string) => seen.some((m) => m.file === name && !m.soft)
+  const chips = CHIPS[ext(now.name)] ?? []
+  const site = useMemo(() => (may ? files : isStarter(project.id) ? starter(project.id).files : []), [may, files, project.id]) // without a course only the ready-made page shows
+  const end = ran?.frames[ran.frames.length - 1], look = program.now?.ui ?? end?.ui
 
   return (
-    <div ref={containerRef} className="workbench-page-sandbox">
-      {/* Floating Toast Notification */}
-      {toastMessage && (
-        <div className="wb-floating-toast">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#34D399" strokeWidth="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-          <span>{toastMessage}</span>
+    <div className="cx-studio bx">
+      <div className="cx-tools">
+        <Picker label="Kind" value={kind} now={KINDS.find((k) => k.id === kind)!} choices={KINDS} onPick={(k) => goKind(k as Kind)} />
+        <Picker wide label="Project" value={project.id} now={{ ...(choices.find((c) => c.id === project.id) ?? { id: project.id, color: '#10B981', icon: 'pen' as IconName }), title: project.name }} choices={choices} onPick={(id) => show(find(id))} />
+        {!isStarter(project.id) && <div className="bx-own"><button onClick={() => setNaming({ what: 'project', text: project.name })} aria-label="Rename project" title="Rename project"><Icon name="pen" size={17} /></button><button onClick={removeProject} aria-label="Delete project" title="Delete project"><Icon name="bin" size={17} /></button></div>}
+        <div className="cx-tools-right">
+          <button className="cx-text-btn" onClick={() => setNaming({ what: 'new', text: '' })}><Icon name="plus" size={15} />New</button>
+          {kind === 'web' && <button className="cx-text-btn" onClick={() => void tidy()} title="Make the code neat (Shift Alt F)"><Icon name="neat" size={17} />Tidy</button>}
+          <button className="cx-text-btn" onClick={save}><Icon name="save" size={17} />Download</button>
         </div>
-      )}
-
-      {/* PRO TIPS MODAL */}
-      {showProTipsModal && (
-        <div className="wb-modal-overlay" onClick={() => setShowProTipsModal(false)}>
-          <div className="wb-protips-modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="wb-modal-header">
-              <div className="wb-modal-title">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#F59E0B" strokeWidth="2"><line x1="9" y1="18" x2="15" y2="18"/><line x1="10" y1="22" x2="14" y2="22"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
-                <span>GradeNext Workbench Pro Tips</span>
-              </div>
-              <button className="wb-close-modal-btn" onClick={() => setShowProTipsModal(false)}>✕</button>
-            </div>
-            <div className="wb-protips-body">
-              <div className="wb-tip-row">
-                <span className="wb-tip-badge">1</span>
-                <div>
-                  <strong>Run Instantly:</strong> Click the green <strong>Run</strong> button or press <code>Ctrl + Enter</code> to compile live.
-                </div>
-              </div>
-              <div className="wb-tip-row">
-                <span className="wb-tip-badge">2</span>
-                <div>
-                  <strong>Expand & Collapse:</strong> Click any accordion header (HTML, CSS, JAVASCRIPT) to expand or collapse code blocks.
-                </div>
-              </div>
-              <div className="wb-tip-row">
-                <span className="wb-tip-badge">3</span>
-                <div>
-                  <strong>One-Click Save & Download:</strong> Use 💾 to save locally or Options <code>(⋮)</code> to export as <code>.html</code> file.
-                </div>
-              </div>
-              <div className="wb-tip-row">
-                <span className="wb-tip-badge">4</span>
-                <div>
-                  <strong>Copy & Clear All:</strong> Use <code>Copy all</code> to copy full HTML/CSS/JS payload into clipboard.
-                </div>
-              </div>
-            </div>
-            <button className="wb-green-run-btn" style={{ width: '100%', justifyContent: 'center' }} onClick={() => setShowProTipsModal(false)}>
-              Got it!
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Top Header Bar matching Codeyoung layout */}
-      <div className="wb-sandbox-topbar">
-        <div className="wb-topbar-left">
-          <div className="wb-select-wrap">
-            <select
-              className="wb-lang-select"
-              value={wbMode}
-              onChange={(e) => handleModeChange(e.target.value as WorkbenchMode)}
-            >
-              <option value="webdev">Web Development</option>
-              <option value="python">Python (opens the Studio)</option>
-              <option value="javagui">Java Basics (practice)</option>
-              <option value="whiteboard">Whiteboard</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="wb-topbar-center">
-          {/* FILES DROPDOWN BUTTON */}
-          <div className="wb-menu-relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              className="wb-files-dropdown-btn"
-              title="Project Files"
-              onClick={() => setShowFilesMenu(!showFilesMenu)}
-            >
-              <span>▼ Files</span>
-            </button>
-            {showFilesMenu && (
-              <div className="wb-dropdown-popover">
-                <div className="wb-popover-header">Project Files</div>
-                <button
-                  className="wb-popover-item"
-                  onClick={() => {
-                    setWbMode('webdev')
-                    setOpenHtml(true)
-                    setShowFilesMenu(false)
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  <span>index.html</span>
-                </button>
-                <button
-                  className="wb-popover-item"
-                  onClick={() => {
-                    setWbMode('webdev')
-                    setOpenCss(true)
-                    setShowFilesMenu(false)
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#F472B6" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  <span>styles.css</span>
-                </button>
-                <button
-                  className="wb-popover-item"
-                  onClick={() => {
-                    setWbMode('webdev')
-                    setOpenJs(true)
-                    setShowFilesMenu(false)
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FCD34D" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  <span>script.js</span>
-                </button>
-                <button
-                  className="wb-popover-item"
-                  onClick={() => {
-                    setWbMode('javagui')
-                    setShowFilesMenu(false)
-                  }}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34D399" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  <span>Main.java</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* NEW FILE BUTTON */}
-          <button className="wb-icon-action-btn" title="New File" onClick={handleNewFile}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-          </button>
-
-          {/* TOPBAR OPTIONS BUTTON */}
-          <div className="wb-menu-relative" onClick={(e) => e.stopPropagation()}>
-            <button
-              className="wb-icon-action-btn"
-              title="Options"
-              onClick={() => setShowOptionsMenu(!showOptionsMenu)}
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
-            </button>
-            {showOptionsMenu && (
-              <div className="wb-dropdown-popover">
-                <div className="wb-popover-header">Workbench Options</div>
-                <button className="wb-popover-item" onClick={handleDownloadCode}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  <span>Export HTML File</span>
-                </button>
-                <button className="wb-popover-item" onClick={handleFormatCode}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34D399" strokeWidth="2"><line x1="21" y1="10" x2="3" y2="10"/><line x1="21" y1="6" x2="3" y2="6"/><line x1="21" y1="14" x2="3" y2="14"/><line x1="21" y1="18" x2="3" y2="18"/></svg>
-                  <span>Format Code</span>
-                </button>
-                <button className="wb-popover-item" onClick={handleCopyAll}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8E5BFF" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                  <span>Copy Full Source</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="wb-topbar-right">
-          <button
-            className={`wb-green-run-btn ${running ? 'running' : ''}`}
-            onClick={handleRun}
-            disabled={running}
-          >
-            {running ? (
-              <span className="wb-run-spinner" />
-            ) : (
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            )}
-            <span>{running ? 'Running…' : 'Run'}</span>
-          </button>
+        <div className="cx-seg cx-pane-switch" role="group" aria-label="View">
+          <button className={pane === 'code' ? 'on' : ''} onClick={() => setPane('code')}>Code</button>
+          <button className={pane === 'watch' ? 'on' : ''} onClick={() => setPane('watch')}>{kind === 'web' ? 'Page' : 'Output'}</button>
         </div>
       </div>
-
-      {/* Main Grid View */}
-      <div className="wb-sandbox-grid">
-        {/* Left Panel: Editor Area */}
-        <div className="wb-sandbox-left-panel">
-          {(
-            <div className="wb-editor-container-card">
-              {/* File Tab Header */}
-              <div className="wb-editor-tab-header">
-                {wbMode === 'webdev' ? (
-                  <div className="wb-file-tabs-nav">
-                    <button
-                      className={`wb-nav-tab-btn ${activeWebTab === 'html' ? 'active html' : ''}`}
-                      onClick={() => setActiveWebTab('html')}
-                    >
-                      <span className="tab-indicator html-dot" />
-                      <span>index.html</span>
-                    </button>
-                    <button
-                      className={`wb-nav-tab-btn ${activeWebTab === 'css' ? 'active css' : ''}`}
-                      onClick={() => setActiveWebTab('css')}
-                    >
-                      <span className="tab-indicator css-dot" />
-                      <span>styles.css</span>
-                    </button>
-                    <button
-                      className={`wb-nav-tab-btn ${activeWebTab === 'js' ? 'active js' : ''}`}
-                      onClick={() => setActiveWebTab('js')}
-                    >
-                      <span className="tab-indicator js-dot" />
-                      <span>script.js</span>
-                    </button>
-                    <button
-                      className={`wb-nav-tab-btn ${activeWebTab === 'split' ? 'active split' : ''}`}
-                      onClick={() => setActiveWebTab('split')}
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/></svg>
-                      <span>Stacked</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="wb-file-tab-chip active">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34D399" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                    <span className="file-chip-name">{projectName} (Main.java)</span>
-                  </div>
-                )}
-
-                <div className="wb-editor-top-actions">
-                  {/* PRO TIPS BUTTON */}
-                  <span className="wb-protips-chip" onClick={() => setShowProTipsModal(true)}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="9" y1="18" x2="15" y2="18"/><line x1="10" y1="22" x2="14" y2="22"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
-                    <span>Pro tips</span>
-                  </span>
-
-                  {/* FULLSCREEN BUTTON */}
-                  <button className="wb-tiny-icon-btn" title="Toggle Fullscreen" onClick={handleToggleFullscreen}>⤢</button>
-
-                  {/* SAVE BUTTON */}
-                  <button className="wb-tiny-icon-btn" title="Save Project" onClick={handleSaveProject}>
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
-                  </button>
-
-                  {/* TAB MORE BUTTON */}
-                  <div className="wb-menu-relative" onClick={(e) => e.stopPropagation()}>
-                    <button className="wb-tiny-icon-btn" title="More" onClick={() => setShowTabMoreMenu(!showTabMoreMenu)}>⋮</button>
-                    {showTabMoreMenu && (
-                      <div className="wb-dropdown-popover right-aligned">
-                        <button
-                          className="wb-popover-item"
-                          onClick={() => {
-                            const newName = prompt('Enter project name:', projectName)
-                            if (newName?.trim()) {
-                              setProjectName(newName.trim())
-                              showToast(`Renamed project to "${newName.trim()}"`)
-                            }
-                            setShowTabMoreMenu(false)
-                          }}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" strokeWidth="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                          <span>Rename Project</span>
-                        </button>
-                        <button
-                          className="wb-popover-item"
-                          onClick={() => {
-                            setHtml(STARTER_HTML)
-                            setCss(STARTER_CSS)
-                            setJs(STARTER_JS)
-                            setShowTabMoreMenu(false)
-                            showToast('Restored starter templates!')
-                          }}
-                        >
-                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#F472B6" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-                          <span>Reset Template</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </div>
+      <div className="cx-window cx-room">
+        <div className={`cx-body show-${pane}`}>
+          <section className="cx-left">
+            <div className="bx-tabs">
+              <div role="tablist" aria-label="Files">
+                {files.map((f) => <button key={f.name} role="tab" aria-selected={f === now} className={`${f === now ? 'on' : ''} ${bad(f.name) ? 'bad' : ''}`} style={{ '--t': TINT[ext(f.name)] ?? '#A78BFA' } as React.CSSProperties} onClick={() => openFile(f.name)} onDoubleClick={() => f.name !== MAIN[kind] && setNaming({ what: 'file', text: f.name })}><i />{f.name}</button>)}
               </div>
-
-              <div className="wb-editor-subactions">
-                <button className="wb-text-link-btn" onClick={handleCopyAll}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                  <span>Copy all</span>
-                </button>
-                <button className="wb-text-link-btn" onClick={handleClearAll}>
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                  <span>Clear all</span>
-                </button>
-              </div>
-
-              {/* Single Spacious Big Editor Panel for HTML */}
-              {wbMode === 'webdev' && activeWebTab === 'html' && (
-                <div className="wb-big-editor-panel">
-                  <div className="wb-big-editor-header">
-                    <span className="wb-editor-lang-tag html-tag">index.html</span>
-                    <span className="wb-editor-hint">HTML structure &amp; page markup</span>
-                  </div>
-                  <CodeEditorBlock code={html} onChange={setHtml} lang="html" />
-                </div>
-              )}
-
-              {/* Single Spacious Big Editor Panel for CSS */}
-              {wbMode === 'webdev' && activeWebTab === 'css' && (
-                <div className="wb-big-editor-panel">
-                  <div className="wb-big-editor-header">
-                    <span className="wb-editor-lang-tag css-tag">styles.css</span>
-                    <span className="wb-editor-hint">CSS styling &amp; design rules</span>
-                  </div>
-                  <CodeEditorBlock code={css} onChange={setCss} lang="css" />
-                </div>
-              )}
-
-              {/* Single Spacious Big Editor Panel for JavaScript */}
-              {wbMode === 'webdev' && activeWebTab === 'js' && (
-                <div className="wb-big-editor-panel">
-                  <div className="wb-big-editor-header">
-                    <span className="wb-editor-lang-tag js-tag">script.js</span>
-                    <span className="wb-editor-hint">JavaScript logic &amp; interactivity</span>
-                  </div>
-                  <CodeEditorBlock code={js} onChange={setJs} lang="js" />
-                </div>
-              )}
-
-              {/* Stacked Accordion List for Web Dev */}
-              {wbMode === 'webdev' && activeWebTab === 'split' && (
-                <div className="wb-accordions-list">
-                  {/* HTML Accordion */}
-                  <div className={`wb-accordion-box ${openHtml ? 'expanded' : ''}`}>
-                    <div className="wb-accordion-header" onClick={() => setOpenHtml(!openHtml)}>
-                      <span className="wb-accordion-title">HTML</span>
-                      <span className="wb-accordion-chevron">{openHtml ? '▲' : '▼'}</span>
-                    </div>
-                    {openHtml && (
-                      <CodeEditorBlock code={html} onChange={setHtml} lang="html" />
-                    )}
-                  </div>
-
-                  {/* CSS Accordion */}
-                  <div className={`wb-accordion-box ${openCss ? 'expanded' : ''}`}>
-                    <div className="wb-accordion-header" onClick={() => setOpenCss(!openCss)}>
-                      <span className="wb-accordion-title">CSS</span>
-                      <span className="wb-accordion-chevron">{openCss ? '▲' : '▼'}</span>
-                    </div>
-                    {openCss && (
-                      <CodeEditorBlock code={css} onChange={setCss} lang="css" />
-                    )}
-                  </div>
-
-                  {/* JAVASCRIPT Accordion */}
-                  <div className={`wb-accordion-box ${openJs ? 'expanded' : ''}`}>
-                    <div className="wb-accordion-header" onClick={() => setOpenJs(!openJs)}>
-                      <span className="wb-accordion-title">JAVASCRIPT</span>
-                      <span className="wb-accordion-chevron">{openJs ? '▲' : '▼'}</span>
-                    </div>
-                    {openJs && (
-                      <CodeEditorBlock code={js} onChange={setJs} lang="js" />
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Single Spacious Big Editor for Java */}
-              {wbMode === 'javagui' && (
-                <div className="wb-big-editor-panel">
-                  <div className="wb-big-editor-header">
-                    <span className="wb-editor-lang-tag java-tag">Main.java</span>
-                    <span className="wb-editor-hint">Java Application Source Code</span>
-                  </div>
-                  <CodeEditorBlock code={java} onChange={setJava} lang="java" />
-                </div>
-              )}
-
-              {/* Bottom Line Status Bar */}
-              <div className="wb-editor-statusbar">
-                <span>Ln 1, Col 1</span>
-                <span>Spaces 2</span>
-              </div>
+              {now.name !== MAIN[kind] && <button className="icon" aria-label={`More for ${now.name}`} title="Rename or delete" aria-expanded={menu === 'file'} onClick={() => setMenu(menu === 'file' ? '' : 'file')}><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="4.500" cy="12" r="2.500" /><circle cx="12" cy="12" r="2.500" /><circle cx="19.500" cy="12" r="2.500" /></svg></button>}
+              <button className="icon" aria-label="Add a file" title="Add a file" aria-expanded={menu === 'add'} onClick={() => setMenu(menu === 'add' ? '' : 'add')}><Icon name="plus" size={16} /></button>
+              {menu && <div className="bx-pop" role="menu">{menu === 'add' ? <>
+                <button role="menuitem" onClick={() => { setMenu(''); setNaming({ what: 'newfile', text: '' }) }}><Icon name="page" size={18} />New file</button>
+                <button role="menuitem" onClick={() => { setMenu(''); up.current?.click() }}><Icon name="up" size={18} />Upload</button>
+              </> : <>
+                <button role="menuitem" onClick={() => { setMenu(''); setNaming({ what: 'file', text: now.name }) }}><Icon name="pen" size={18} />Rename</button>
+                <button role="menuitem" onClick={() => { setMenu(''); download(now.name, new Blob([bytesOf(now) as BlobPart])) }}><Icon name="save" size={18} />Download</button>
+                <button role="menuitem" className="bad" onClick={() => { setMenu(''); removeFile(now) }}><Icon name="bin" size={18} />Delete</button>
+              </>}</div>}
+              <input ref={up} type="file" multiple hidden onChange={(e) => { const l = [...(e.target.files ?? [])]; e.target.value = ''; if (l.length) void add(l.map((f) => ({ name: f.name, data: f }))) }} />
             </div>
-          )}
+            <div className="bx-code">
+              {now.url ? <div className="bx-media">{/^data:image/.test(now.url) ? <img src={now.url} alt={now.name} /> : /^data:audio/.test(now.url) ? <audio controls src={now.url} /> : /^data:video/.test(now.url) ? <video controls src={now.url} /> : <Icon name="page" size={64} />}<b>{now.name}</b>{kind === 'web' && <button className="cx-text-btn" onClick={() => { setFile('index.html'); window.setTimeout(() => pad.current?.insert(/^data:audio/.test(now.url!) ? `<audio controls src="${now.name}"></audio>` : `<img src="${now.name}" alt="" width="200">`), 60) }}><Icon name="code" size={17} />Put it on the page</button>}</div> : null}
+              <div hidden={!!now.url}><Pad ref={pad} project={project.id} docs={files} file={now.url ? files.find((f) => f.text !== undefined)!.name : now.name} marks={seen} onChange={edit} onRun={run} onFormat={() => { if (kind === 'web') void tidy() }} /></div>
+            </div>
+            {fault && <div className="cx-error" role="alert"><p><b>{fault.line ? `Line ${fault.line} is wrong` : 'Something is wrong'}{fault.file && files.length > 1 ? ` in ${fault.file}` : ''}</b><span>{fault.why}</span></p>{fault.line > 0 && <button className="cx-text-btn" onClick={() => goTo(fault.file, fault.line)}>Show it</button>}</div>}
+            {chips.length > 0 && <div className="cx-blocks" role="group" aria-label="Click to add code">{chips.map(([label, text, c]) => <button key={label} className={c} title={text} onClick={() => pad.current?.insert(text)}>{label}</button>)}</div>}
+            <div className="cx-actions">
+              <button className="cx-run" onClick={run} disabled={!!program.busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{program.busy ? 'Working…' : 'Run'}</button>
+              {program.busy && <button className="cx-run ghost" onClick={program.stop}>Stop</button>}
+              {kind === 'web' && <button className={`cx-run ghost ${live ? 'on' : ''}`} aria-pressed={live} onClick={() => setLive(!live)} title="The page changes while you type"><Icon name="bolt" size={18} />Live</button>}
+              {kind === 'web' && <button className={`cx-run ghost ${pick ? 'on' : ''}`} aria-pressed={pick} onClick={() => { setPick(!pick); if (!pick) { setPane('watch'); say('Click something on the page to find its code') } }}><Icon name="hand" size={18} />Find</button>}
+              {changed(project) && <button className="cx-text-btn" onClick={() => { const was = project; void dropProject(was.id); setMine((m) => (m ?? []).filter((p) => p.id !== was.id)); show(starter(was.id)); say('Back to the start', () => { setMine((m) => [was, ...(m ?? [])]); void keepProject(was); show(was) }) }}>Reset</button>}
+            </div>
+          </section>
+          <Divider />
+          <section className="cx-right">
+            {kind === 'web' ? <Preview key={project.id} project={project.id} docs={site} page={page} live={live} turn={turn} pick={pick} onPage={setPage} onMarks={setMarks} onLine={goTo} onPicked={(line) => { setPick(false); goTo(page, line) }} />
+              : look && !program.busy ? <div className="bx-app"><AppWindow look={look} send={program.press} playing={!!program.now} onPlay={program.play} onStop={program.stop} />{(program.now?.output || end?.output.length) ? <pre>{program.now?.output ?? end?.output.join('\n')}</pre> : null}</div>
+              : <VizPanel plain java={kind === 'java'} frames={ran?.frames ?? []} tree={ran?.tree ?? []} images={ran?.images ?? []} playback={{ ...still, index: Math.max(0, (ran?.frames.length ?? 1) - 1) }} busy={program.busy} onAnswer={program.answer} empty={<b className="cx-press">Press <em>Run</em></b>} />}
+          </section>
         </div>
-
-        {/* Right Panel: Console / Preview Display */}
-        {wbMode !== 'pythongui' && wbMode !== 'scratch' && wbMode !== 'python' && (
-          <div className="wb-sandbox-right-panel">
-            <div className="wb-console-card">
-              <div className="wb-console-header">
-                <div className="wb-console-title">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                  <span>Console</span>
-                </div>
-                <div className="wb-console-controls">
-                  <span className="wb-console-tag">{wbMode === 'webdev' ? 'Web Development' : 'Java App'}</span>
-                  {hasRun && (
-                    <button className="wb-text-link-btn" onClick={() => setHasRun(false)}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                      <span>Clear</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="wb-console-body">
-                {/* COMPILATION / EXECUTION LOADING OVERLAY */}
-                {running && (
-                  <div className="wb-console-loading-overlay">
-                    <div className="wb-compiling-modal">
-                      <div className="wb-spinner-ring" />
-                      <span className="wb-compiling-text">{compilingMessage}</span>
-                      <div className="wb-compiling-bar">
-                        <div className="wb-compiling-progress" />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {wbMode === 'webdev' ? (
-                  hasRun ? (
-                    <iframe
-                      srcDoc={preview}
-                      sandbox="allow-scripts allow-modals allow-forms"
-                      title="Web Preview"
-                      className="wb-preview-iframe"
-                    />
-                  ) : (
-                    <div className="wb-console-placeholder">
-                      <div className="wb-placeholder-badge">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" strokeWidth="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                      </div>
-                      <h3>Your page will show here</h3>
-                      <p>Press Run to see your page here.</p>
-                      <button className="wb-green-run-btn wb-placeholder-run-btn" onClick={handleRun}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                        <span>Run</span>
-                      </button>
-                    </div>
-                  )
-                ) : (
-                  hasRun ? (
-                    <div className="wb-java-output-logs">
-                      {javaLogs.map((log, idx) => (
-                        <div key={idx} className="java-log-line">{log}</div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="wb-console-placeholder">
-                      <div className="wb-placeholder-badge">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" strokeWidth="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                      </div>
-                      <h3>Your page will show here</h3>
-                      <p>Press Run to see your page here.</p>
-                      <button className="wb-green-run-btn wb-placeholder-run-btn" onClick={handleRun}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                        <span>Run</span>
-                      </button>
-                    </div>
-                  )
-                )}
-              </div>
-            </div>
-          </div>
-        )}
       </div>
+      <DropAnywhere say={say} onDone={() => {}} take={(l) => void add(l)} />
+      {naming && (
+        <div className="cx-find-back" onClick={() => setNaming(null)}>
+          <form className="cx-find cx-name" role="dialog" aria-label="Name" onSubmit={named} onClick={(e) => e.stopPropagation()}>
+            <input autoFocus value={naming.text} aria-label="Name" placeholder={naming.what === 'new' ? `Name your ${kind === 'web' ? 'website' : 'project'}` : naming.what === 'newfile' ? { web: 'about.html, more.css, game.js', python: 'helper.py, data.csv', java: 'Dog.java' }[kind] : 'New name'} onFocus={(e) => e.target.select()} onChange={(e) => setNaming({ ...naming, text: e.target.value })} onKeyDown={(e) => e.key === 'Escape' && setNaming(null)} />
+            <div><button type="button" className="cx-text-btn" onClick={() => setNaming(null)}>Cancel</button><button className="cx-run">{naming.what.startsWith('new') ? 'Create' : 'Save'}</button></div>
+          </form>
+        </div>
+      )}
+      {toast && <div className="cx-toast" role="status">{toast.text}{toast.undo && <button onClick={() => { toast.undo!(); setToast(null) }}>Undo</button>}</div>}
     </div>
   )
 }

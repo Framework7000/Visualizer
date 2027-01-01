@@ -18,7 +18,7 @@ export default function CommandPalette({ isOpen, onClose, onToggleSound, onToggl
 
   const page = (title: string, to: string): Item => ({ title, group: 'Page', go: () => navigate(to) })
   const items: Item[] = [
-    page('Lessons', '/lessons'), page('Studio', '/visualiser'), page('Challenges', '/exercises'), page('Web Lab', '/workbench'), page('Whiteboard', '/whiteboard'),
+    page('Lessons', '/lessons'), page('Studio', '/visualiser'), page('Challenges', '/exercises'), page('Workbench', '/workbench'), page('Whiteboard', '/whiteboard'),
     page('Files', '/files'), page('Leaderboard', '/leaderboard'), page('My progress', '/dashboard'),
     ...EXAMPLES.map((e) => ({ title: e.title, group: 'Example', go: () => navigate('/visualiser', { state: { mode: 'learn', example: e.id } }) })),
     ...PY_EXAMPLES.map((e) => ({ title: e.title, group: 'Real Python', go: () => navigate('/visualiser', { state: { mode: 'python', example: e.id } }) })),

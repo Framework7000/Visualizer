@@ -13,6 +13,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>
   logout: () => void
   retry: () => void
+  may: boolean // the same answer, without the card
   allowed: () => boolean // may this learner run and save code? Opens the course card when not.
 }
 
@@ -80,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return false
   }, [user])
 
-  const value = useMemo(() => ({ user, loading, offline, synced, refresh, login, logout, retry: () => void check(), allowed }), [user, loading, offline, synced, refresh, login, logout, check, allowed])
+  const value = useMemo(() => ({ user, loading, offline, synced, refresh, login, logout, retry: () => void check(), allowed, may: PREVIEW || !!user?.hasAccess }), [user, loading, offline, synced, refresh, login, logout, check, allowed])
   return (
     <AuthContext.Provider value={value}>
       {children}

@@ -120,10 +120,10 @@ function Parts({ code, java, onLine }: { code: string; java: boolean; onLine: (n
 const told = (r: { added: string[]; big: string[] }, say: (t: string) => void) => say(r.big.length ? `${r.big[0]} is too big. Up to 200 MB.` : r.added.length === 1 ? `${r.added[0]} is ready` : `${r.added.length} files are ready`)
 
 // A file can be dropped anywhere on the page.
-export function DropAnywhere({ onDone, say }: { onDone: () => void; say: (t: string) => void }) {
+export function DropAnywhere({ onDone, say, take }: { onDone: () => void; say: (t: string) => void; take?: (list: { name: string; data: Blob }[]) => void }) {
   const [over, setOver] = useState(false)
-  const now = useRef({ onDone, say })
-  now.current = { onDone, say }
+  const now = useRef({ onDone, say, take })
+  now.current = { onDone, say, take }
   useEffect(() => {
     let off = 0
     const has = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files')
@@ -134,7 +134,7 @@ export function DropAnywhere({ onDone, say }: { onDone: () => void; say: (t: str
       e.stopPropagation()
       window.clearTimeout(off)
       setOver(false)
-      void dropped(e.dataTransfer!).then((list) => { if (list.length) { told(bringFiles(list), now.current.say); now.current.onDone() } })
+      void dropped(e.dataTransfer!).then((list) => { if (list.length && now.current.take) now.current.take(list); else if (list.length) { told(bringFiles(list), now.current.say); now.current.onDone() } })
     }
     window.addEventListener('dragenter', move, true)
     window.addEventListener('dragover', move, true)

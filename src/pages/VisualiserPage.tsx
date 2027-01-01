@@ -13,9 +13,10 @@ import { run } from '../lang/interpreter'
 import { bare } from '../python/terminal'
 import { Frame, TreeNode } from '../lang/types'
 import { CSA } from '../java/lessons'
-import { point, runJava } from '../java/run'
+import { runJava } from '../java/run'
 import { COURSES, courseOf, findLesson } from '../lessons/data'
 import { markWatched, useWatched } from '../lib/lessons'
+import { runReal } from '../lib/real'
 import { saveFile } from '../lib/files'
 import { copyText, useDrive } from '../lib/drive'
 import { buildShareUrl, loadCode, ModeName, readSharedState, saveCode } from '../lib/prefs'
@@ -182,11 +183,7 @@ export default function VisualiserPage() {
 
   // Runs a program in real Python. Java arrives here already translated.
   const inPython = useCallback(async (text: string, m: ModeName, o: { answers?: string[]; seed?: number; presses?: Press[]; onStatus?: (s: string) => void } = {}): Promise<Shown & { output: string; broken?: boolean }> => {
-    const { runPython } = await import('../python/pyodideRunner')
-    const java = m === 'java' ? runJava(text).translation : null
-    const raw = await runPython(java?.python ?? text, o)
-    const r = java ? { ...raw, ...point(raw, java), errorLine: raw.errorLine ? java.map[raw.errorLine - 1] || null : null } : raw
-    return { code: text, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python', ask: r.ask !== null, waits: raw.waits, play: raw.play, output: raw.output, broken: raw.broken, wrong: java ? [] : raw.wrong.flatMap((w) => w.line ?? []) }
+    return { code: text, engine: 'python', ...await runReal(text, m === 'java', o) }
   }, [])
 
   // The easy engine is quick and explains more, but only real Python has the last word.

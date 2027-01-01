@@ -38,7 +38,7 @@ export interface RawTrace {
   events: RawEvent[]
   tree: TreeNode[]
   output: string
-  error: { text: string; line: number | null } | null
+  error: { text: string; line: number | null; at?: [string, number] } | null
   truncated: boolean
   still: boolean // it was still going, so we stopped it
   ask: string | null

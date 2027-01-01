@@ -38,7 +38,7 @@ interface Props {
 const LINE = 24
 const PAD = 12
 
-const colors = HighlightStyle.define([
+export const colors = HighlightStyle.define([
   { tag: [t.comment, t.meta], class: 't-com' }, { tag: [t.keyword, t.bool, t.null, t.self, t.operatorKeyword, t.modifier, t.definitionKeyword, t.controlKeyword], class: 't-kw' },
   { tag: [t.string, t.special(t.string), t.character], class: 't-str' }, { tag: t.number, class: 't-num' },
   { tag: [t.standard(t.name), t.typeName, t.className, t.standard(t.typeName)], class: 't-bi' }, { tag: [t.function(t.variableName), t.function(t.propertyName), t.function(t.definition(t.variableName))], class: 't-fn' },
@@ -228,19 +228,19 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
 })
 
 // Tab goes to the next stop of four.
-function tab(v: EditorView) {
+export function tab(v: EditorView) {
   const at = v.state.selection.main.head, col = at - v.state.doc.lineAt(at).from
   v.dispatch(v.state.update(v.state.replaceSelection(' '.repeat(4 - (col % 4))), { scrollIntoView: true, userEvent: 'input' }))
   return true
 }
-function lineAbove(v: EditorView) {
+export function lineAbove(v: EditorView) {
   const line = v.state.doc.lineAt(v.state.selection.main.head), pad = /^ */.exec(line.text)![0]
   v.dispatch({ changes: { from: line.from, insert: pad + '\n' }, selection: { anchor: line.from + pad.length }, userEvent: 'input' })
   return true
 }
 
 // Enter takes a suggestion only when it finishes a word. A word that is already whole gets its new line.
-function enter(v: EditorView): boolean {
+export function enter(v: EditorView): boolean {
   if (completionStatus(v.state) !== 'active') return false
   const at = v.state.selection.main.head, line = v.state.doc.lineAt(at), word = /[\w$]*$/.exec(line.text.slice(0, at - line.from))![0]
   const picked = selectedCompletion(v.state), whole = word.length > 0 && (v.state.doc.toString().match(new RegExp(`(?<![\\w$])${word.replace(/\$/g, '\\$&')}(?![\\w$])`, 'g')) ?? []).length > 1

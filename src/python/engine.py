@@ -1680,7 +1680,10 @@ def chart_look():
 
 def explain(e):
     if isinstance(e, SyntaxError) and (e.filename == FILE or e.filename is None):
-        return {'text': '%s: %s' % (type(e).__name__, e.msg), 'line': (e.lineno or 1) % INNER}
+        out = {'text': '%s: %s' % (type(e).__name__, e.msg), 'line': (e.lineno or 1) % INNER}
+        if str(e.filename or '').startswith(DESK + '/'):  # the mistake is in another file of the project
+            out['at'] = [e.filename[len(DESK) + 1:], e.lineno or 1]
+        return out
     line = None
     for f in traceback.extract_tb(e.__traceback__):
         if f.filename == FILE:
@@ -1690,7 +1693,9 @@ def explain(e):
         text = 'there is no %s' % text
     if isinstance(e, RecursionError):
         text = 'a function keeps calling itself and never stops'
-    return {'text': ('%s: %s' % (type(e).__name__, text)).strip(': '), 'line': line}
+    far = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == FILE or f.filename.startswith(DESK + '/')]
+    at = {'at': [far[-1].filename[len(DESK) + 1:], far[-1].lineno]} if far and far[-1].filename != FILE else {}
+    return {'text': ('%s: %s' % (type(e).__name__, text)).strip(': '), 'line': line, **at}
 
 
 def figures():
