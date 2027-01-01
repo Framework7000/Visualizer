@@ -10,7 +10,7 @@ import { gotoLine, highlightSelectionMatches, openSearchPanel, search, searchKey
 import { Compartment, EditorState, Prec, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, DecorationSet, drawSelection, EditorView, keymap, rectangularSelection, tooltips } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
-import { suggest } from './suggest'
+import { load, suggest } from './suggest'
 
 export interface EditorHandle {
   insertBlock: (snippet: string) => void
@@ -27,6 +27,7 @@ interface Props {
   onSave?: () => void
   activeLine: number // 1-based; 0 = none
   errorLine?: number | null
+  away?: boolean // the line is right, but its library needs a real computer
   wrong?: number[] // other lines that cannot work either
   mended?: { line: number; key: number } | null // a line just repaired: a flash runs over it
   java?: boolean
@@ -53,7 +54,7 @@ const litLine = StateField.define<DecorationSet>({
   provide: (f) => EditorView.decorations.from(f),
 })
 
-export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, onSave, activeLine, errorLine, wrong = [], mended, java = false }, ref) {
+export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange, onRun, onSave, activeLine, errorLine, away, wrong = [], mended, java = false }, ref) {
   const bad = useMemo(() => [...new Set([...(errorLine ? [errorLine] : []), ...wrong])], [errorLine, wrong])
   const text = useMemo(() => code.split('\n'), [code])
   const count = text.length
@@ -66,6 +67,7 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
   now.current = { onChange, onRun, onSave, java }
   const lang = useRef(new Compartment())
 
+  useEffect(load, [])
   useEffect(() => {
     const sync = (v: EditorView) => {
       const { scrollTop, scrollLeft } = v.scrollDOM
@@ -172,6 +174,7 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
     if (!v) return
     v.dispatch({ effects: setLit.of(activeLine) })
     if (!activeLine) return
+    if (v.scrollDOM.scrollLeft && !v.hasFocus) v.scrollDOM.scrollLeft = 0
     const el = v.scrollDOM, y = PAD + (activeLine - 1) * LINE
     if (y < el.scrollTop + LINE || y > el.scrollTop + el.clientHeight - LINE * 2) el.scrollTo({ top: y - el.clientHeight / 2, behavior: 'smooth' })
   }, [activeLine, code])
@@ -212,7 +215,7 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
           {activeLine > 0 && <div className="cx-now" style={{ transform: `translateY(${PAD + (activeLine - 1) * LINE}px)` }}><i key={activeLine} /></div>}
           {gap !== null && <div className="cx-gap" style={{ transform: `translateY(${PAD + gap * LINE - 1.5}px)` }} />}
           {mended && <div key={mended.key} className="cx-mended" style={{ transform: `translateY(${PAD + (mended.line - 1) * LINE}px)` }}><i /></div>}
-          {bad.map((n) => <div key={n} className="cx-bad" style={{ transform: `translateY(${PAD + (n - 1) * LINE}px)` }}>{/^\s*/.exec(text[n - 1] ?? '')![0]}<span>{(text[n - 1] ?? '').trim() || ' '}<i /></span><b>This line is wrong</b></div>)}
+          {bad.map((n) => <div key={n} className={`cx-bad ${away ? 'away' : ''}`} style={{ transform: `translateY(${PAD + (n - 1) * LINE}px)` }}>{/^\s*/.exec(text[n - 1] ?? '')![0]}<span>{(text[n - 1] ?? '').trim() || ' '}<i /></span><b>{away ? 'Only on a computer' : 'This line is wrong'}</b></div>)}
         </div>
         <div className="cx-cm" ref={host} />
       </div>

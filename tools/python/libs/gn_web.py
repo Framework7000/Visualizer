@@ -67,6 +67,24 @@ def flask_ready():
     flask.Flask.run = run
 
 
+def bottle_ready():
+    import io
+    import bottle
+
+    def run(app=None, server='wsgiref', host='127.0.0.1', port=8080, **k):
+        app = app or bottle.default_app()
+
+        def ask(method, path, form):
+            path, _, query = path.partition('?')
+            body, got = urlencode(form).encode() if form else b'', {}
+            out = b''.join(app({'REQUEST_METHOD': method, 'PATH_INFO': path, 'QUERY_STRING': query, 'CONTENT_LENGTH': str(len(body)), 'CONTENT_TYPE': 'application/x-www-form-urlencoded', 'SERVER_NAME': host, 'SERVER_PORT': str(port), 'SERVER_PROTOCOL': 'HTTP/1.1', 'HTTP_HOST': '127.0.0.1', 'wsgi.input': io.BytesIO(body), 'wsgi.errors': io.StringIO(), 'wsgi.url_scheme': 'http'}, lambda status, heads, *a: got.update(status=int(status.split()[0]), h=dict(heads))))
+            return got['status'], got['h'].get('Content-Type', ''), out.decode('utf-8', 'replace'), got['h'].get('Location') if 300 <= got['status'] < 400 else None
+        print('Listening on http://127.0.0.1:%s/' % port)
+        rules = [r.rule for r in app.routes if r.method == 'GET' and '<' not in r.rule]
+        serve(ask, 'Bottle', port, '/' if '/' in rules or not rules else rules[0])
+    bottle.run = run
+
+
 def _drive(job):
     """Runs async code that never really waits."""
     try:

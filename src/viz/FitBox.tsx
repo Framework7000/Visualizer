@@ -21,12 +21,28 @@ export default function FitBox({ children, watch, resetKey, roomy }: { children:
 
   useLayoutEffect(() => { smallest.current = 1 }, [resetKey])
 
+  // What is inside can grow later too (a chart that arrives, a longer answer).
+  useLayoutEffect(() => {
+    const first = inner.current?.firstElementChild
+    if (!first?.classList.contains('aw')) return
+    const ro = new ResizeObserver(() => setSize((s) => s + 1))
+    ro.observe(first)
+    return () => ro.disconnect()
+  }, [watch, resetKey])
+
   useLayoutEffect(() => {
     const box = outer.current
     const el = inner.current
     if (!box || !el) return
     // Never grow back in the middle of a run, so the picture does not pulse.
     let s = smallest.current
+    // A small window or game is shown bigger, so it is easy to read and press.
+    const win = el.querySelector<HTMLElement>(':scope > .aw-tk, :scope > .aw-pygame, :scope > .aw-game')
+    if (win && s >= 1) {
+      el.style.width = el.style.height = '100%'
+      const k = Math.min(1.7, 0.94 * box.clientWidth / win.offsetWidth, 0.94 * box.clientHeight / Math.max(el.childElementCount > 1 ? el.scrollHeight : 0, win.offsetHeight + 12))
+      if (k > 1.05) { el.style.width = el.style.height = `${100 / k}%`; setScale(k); return }
+    }
     for (let i = 0; i < 4; i++) {
       el.style.width = `${100 / s}%`
       el.style.height = `${100 / s}%`

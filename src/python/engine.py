@@ -781,6 +781,8 @@ def arg_text(v):
 def tidy(src):
     """Copes with code copied from web pages, notebooks and lessons. Keeps every line where it was."""
     src = src.replace('\r\n', '\n').replace('\r', '\n').replace('\ufeff', '')
+    if 'pgzrun' in src:  # Pygame Zero keeps its loop hidden; here it stands in the open, so the page gets its turns
+        src = re.sub(r'^([ \t]*)pgzrun\.go\(\)', r'\1while pgzrun.turn(globals()): pgzrun.tick()', src, flags=re.M)
     first = compiles(src)
     if first is None:
         return src
@@ -928,8 +930,12 @@ def wrong_lines(src):
     return out
 
 
-WINDOWS = {'cv2': 'OpenCV needs a camera and a desktop window', 'selenium': 'Selenium drives a browser from outside', 'pyautogui': 'pyautogui moves the real mouse', 'serial': 'This talks to a real board over USB',
-           'RPi': 'This needs a real Raspberry Pi', 'speech_recognition': 'This needs a microphone', 'pyttsx3': 'This needs the computer voice'}
+WINDOWS = {name: why for why, names in {
+    'This moves the real mouse and keyboard': 'pyautogui pynput mouse keyboard', 'This drives a browser from outside': 'selenium playwright scrapy', 'This talks to a real board': 'serial RPi gpiozero smbus machine microbit board',
+    'This needs a program installed on a computer': 'PyQt5 PyQt6 PySide2 PySide6 kivy wx arcade pyglet ursina OpenGL vpython manim pytesseract django pyspark', 'This needs a microphone or speakers': 'pyaudio sounddevice whisper',
+    'This needs a very big model': 'mediapipe ultralytics easyocr paddleocr detectron2 face_recognition dlib stanza flair llama_cpp vllm peft bitsandbytes timm', 'This talks to another computer': 'telegram discord tweepy praw mysql psycopg2 redis paramiko socketio websockets',
+}.items() for name in names.split()}
+INSTEAD = {'PyQt5': 'tkinter', 'PyQt6': 'tkinter', 'PySide6': 'tkinter', 'PySide2': 'tkinter', 'kivy': 'tkinter', 'wx': 'tkinter', 'arcade': 'pygame', 'pyglet': 'pygame', 'ursina': 'pygame', 'django': 'flask', 'mysql': 'sqlite3', 'psycopg2': 'sqlite3', 'pyspark': 'pandas', 'easyocr': 'cv2', 'flair': 'spacy', 'stanza': 'spacy'}
 
 
 # ---- Running -----------------------------------------------------------------------
@@ -947,6 +953,9 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
         g.update({'__file__': 'main.py', '__builtins__': builtins, 'input': gn_input, '_gn_almost_all': ALMOST_ALL, 'exit': sys.exit, 'quit': sys.exit})
         Draw.reset()
         Ui.reset()
+        if re.search(r'^\s*import pgzrun', src, re.M):
+            import pgzrun
+            g.update(pgzrun.names())
         turtle_module.__dict__['_one'] = None
         Now.slept = 0.0
         Luck.dice = random.Random(seed)
@@ -957,7 +966,10 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
         if 'logging' in sys.modules:
             root = sys.modules['logging'].getLogger()
             root.handlers.clear()
-        if re.search(r'matplotlib|seaborn|plotly|\.plot|\.hist', src):
+        if 'yellowbrick' in src:
+            __import__('logging').getLogger('matplotlib.font_manager').setLevel(50)
+            sys.modules.get('matplotlib') and sys.modules['matplotlib'].rcdefaults()
+        if re.search(r'matplotlib|seaborn|plotly|bokeh|altair|missingno|squarify|\.plot|\.hist', src):
             with contextlib.suppress(Exception):
                 chart_look()
     Live.key = None
@@ -1093,7 +1105,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
             loop, policy = asyncio._get_running_loop(), asyncio.get_event_loop_policy()
             asyncio._set_running_loop(None)
             asyncio.set_event_loop_policy(own_loop())
-        if re.search(r'threading|concurrent|multiprocessing', src):
+        if re.search(r'threading|concurrent|multiprocessing|category_encoders', src):
             one_worker()
         elif re.search(r'gensim|sklearn|n_jobs|joblib|lightgbm|flask|fastapi|tqdm', src):
             one_worker(False)
@@ -1105,6 +1117,10 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
             with contextlib.suppress(Exception):
                 import gn_web
                 gn_web.flask_ready()
+        if 'bottle' in src:
+            with contextlib.suppress(Exception):
+                import gn_web
+                gn_web.bottle_ready()
         if 'getpass' in src:
             import getpass
             getpass.getpass = lambda prompt='Password: ', stream=None: gn_input(prompt)
@@ -1151,7 +1167,8 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     except BaseException as e:
         error = explain(e)
         if isinstance(e, ModuleNotFoundError) and (e.name or '').split('.')[0] in WINDOWS:
-            error['text'] = WINDOWS[e.name.split('.')[0]] + ', so it cannot run in a web page.'
+            top = e.name.split('.')[0]
+            error['text'] = WINDOWS[top] + ', so it cannot run in a web page.' + (' Try %s here.' % INSTEAD[top] if top in INSTEAD else '')
     finally:
         sys.settrace(None)
         for n, m in before.items():
@@ -1273,6 +1290,9 @@ async def live(src, answers, seed, send):
     Now.answers, Now.asked, Now.full, Now.slept, Now.live = list(answers), None, False, 0.0, True
     slept = [0.0]
     start = clock()
+    if re.search(r'^\s*import pgzrun', src, re.M):
+        import pgzrun
+        g.update(pgzrun.names())
     g.update({'__file__': 'main.py', '__builtins__': builtins, 'input': gn_input, '_gn_beat': beat, '_gn_almost_all': ALMOST_ALL, 'exit': sys.exit, 'quit': sys.exit})
     Play.on, old, error = True, sys.modules.get('__main__'), None
     try:
@@ -1313,6 +1333,7 @@ def chart_look():
     import matplotlib.pyplot as plt
     plt.close('all')
     matplotlib.rcdefaults()
+    __import__('logging').getLogger('matplotlib.font_manager').setLevel(50)
     ink, thin = '#EDEBFF', '#6F6A99'
     matplotlib.rcParams.update({
         'figure.facecolor': 'none', 'axes.facecolor': 'none', 'savefig.facecolor': 'auto', 'text.color': ink, 'axes.labelcolor': ink, 'axes.titlecolor': ink,

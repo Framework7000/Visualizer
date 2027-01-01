@@ -87,7 +87,7 @@ export function plain(error: string, line = ''): string {
       if ((r = /module '(\w+)' has no attribute '(\w+)'/.exec(text))) return `The library ${r[1]} has no "${r[2]}".`
       return text
     }
-    case 'ModuleNotFoundError': return `There is no library called ${/'([\w.]+)'/.exec(text)?.[1] ?? 'that'} here.`
+    case 'ModuleNotFoundError': { const m = /'([\w.]+)'/.exec(text)?.[1]; return m ? `The library "${m}" is not here. Check how its name is spelled.` : text }
     case 'ImportError': return (r = /cannot import name '(\w+)' from '([\w.]+)'/.exec(text)) ? `The library ${r[2]} has no "${r[1]}".` : text
     case 'RecursionError': return 'The function keeps calling itself and never stops.'
     case 'FileNotFoundError': return 'That file does not exist here.'

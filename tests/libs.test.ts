@@ -10,6 +10,8 @@ const root = path.resolve(__dirname, '..'), dir = path.join(root, 'public/py')
 const has = fs.existsSync(path.join(dir, 'pyodide.js')) && !!process.env.PYODIDE_DIR
 beforeAll(async () => {
   if (!has) return
+  const home = process.env.PYODIDE_DIR!, { loadPyodide } = await import(/* @vite-ignore */ `${home}/pyodide.mjs`)
+  Object.assign(globalThis, { loadPyodide: () => loadPyodide({ indexURL: home }) })
   const own: Record<string, string> = {}, libs = path.join(root, 'tools/python/libs')
   for (const f of fs.readdirSync(libs, { recursive: true }) as string[]) if (f.endsWith('.py')) own[f.replace(/\\/g, '/')] = fs.readFileSync(path.join(libs, f), 'utf8')
   giveOwn(own, 'http://site/py/')

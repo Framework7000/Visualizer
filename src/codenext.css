@@ -345,3 +345,5 @@ html, body, #root { background: var(--page); color: var(--ink); font-family: var
 
 .cx-keys { padding: 22px 26px 24px !important; } .cx-keys h3 { margin: 0 0 12px; font: 800 24px var(--big); } .cx-keys dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 9px 28px; max-height: 66vh; overflow: auto; } .cx-keys dl > div { display: flex; align-items: center; gap: 12px; } .cx-keys dt { flex: none; min-width: 128px; display: flex; gap: 5px; } .cx-keys kbd { padding: 2px 8px 4px; border-radius: 7px; border: 1.5px solid var(--rim); border-bottom-width: 3px; font: 800 12.500px var(--ui); } .cx-keys dd { margin: 0; font: 700 14px var(--ui); color: var(--soft); }
 @media (max-width: 760px) { .cx-keys-btn { display: none !important; } .cx-keys dl { grid-template-columns: 1fr; } }
+/* A line that is right, but its library needs a real computer. */
+.cx-bad.away span i { display: none; } .cx-bad.away b { color: var(--gold) !important; background: none; } .cx-error.away b { color: var(--gold); } .k-oops.away { --k: var(--gold); }

@@ -88,7 +88,7 @@ function loadOrders(): Record<ModeName, string[]> {
 
 // Programs that come with CodeNext were checked before; anything else is checked by real Python.
 const OURS = new Set([...EXAMPLES, ...CSA, ...COURSES.flatMap((c) => c.lessons)].map((e) => e.code.trim()))
-const BIG = /^\s*(?:import|from)\s+(?:sklearn|torch|torchvision|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium|gym|pygame|tkinter|customtkinter|streamlit|gradio|flask|fastapi|uvicorn|spacy|textblob|seaborn|plotly|wordcloud|langchain\w*|openai|anthropic|google|ollama|llama_index|sentence_transformers|huggingface_hub|diffusers|bokeh|altair|sqlalchemy|requests)\b/m
+const BIG = /^\s*(?:import|from)\s+(?:sklearn|torch|torchvision|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium|gym|pygame|tkinter|customtkinter|streamlit|gradio|flask|fastapi|uvicorn|spacy|textblob|seaborn|plotly|wordcloud|langchain\w*|openai|anthropic|google|ollama|llama_index|sentence_transformers|huggingface_hub|diffusers|chromadb|faiss|groq|mistralai|cohere|wikipedia|pgzrun|catboost|umap|hdbscan|numba|cupy|pytorch_lightning|lightning|torchmetrics|datasets|evaluate|langgraph|crewai|optuna|skopt|hyperopt|imblearn|mlxtend|yellowbrick|stable_baselines3|accelerate|yfinance|bottle|pymongo|reportlab|openpyxl|docx|bokeh|altair|sqlalchemy|requests)\b/m
 const LUCKY = /\b(random|randint|choice|shuffle|time|datetime|input|id|hash)\b/
 
 const waiting = (code: string): Shown => ({ code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' })
@@ -220,7 +220,7 @@ export default function VisualiserPage() {
       if (job.current !== mine) return
       if (best === easy || best.ask) setShownRun((now) => (now.unsure ? { ...now, unsure: false } : now))
       else { job.current++; setShownRun(best); reset() }
-    }, 700)
+    }, 1000)
     return () => window.clearTimeout(t)
   }, [code, mode, shownRun.code, show, settle, reset])
 
@@ -412,7 +412,8 @@ export default function VisualiserPage() {
     return /has no value yet/.test(text) ? `${text} Write ${name} = ${firstValue(name!, code)} first.` : text
   })()
   const others = error ? (shownRun.wrong ?? []).filter((n) => n !== shownRun.errorLine) : []
-  const wrongLine = shownRun.errorLine ? `Line ${shownRun.errorLine} is wrong` : 'Something is wrong'
+  const away = !!error && /cannot run in a web page/.test(error) // nothing is wrong, it only needs a real computer
+  const wrongLine = away ? 'Only on a computer' : shownRun.errorLine ? `Line ${shownRun.errorLine} is wrong` : 'Something is wrong'
   const original = items.find((e) => e.title === title)
   const lesson = mode !== 'python' && course ? COURSES.find((c) => c.id === course)?.lessons.find((l) => l.title === title) : undefined
   const at = items.findIndex((e) => e.title === title)
@@ -459,8 +460,8 @@ export default function VisualiserPage() {
       <div className="cx-window">
       <div className={`cx-body show-${pane}`}>
         <section className="cx-left">
-          <Editor ref={editor} java={mode === 'java'} code={code} onChange={edit} onRun={runNow} onSave={() => setNaming(title)} activeLine={line} errorLine={error ? shownRun.errorLine : null} wrong={others} mended={mended} />
-          {error && <div className="cx-error" role="alert"><p><b>{wrongLine}</b><span>{why}</span>{others.length > 0 && <small>Also wrong: line {others.join(', ')}</small>}</p><Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label /></div>}
+          <Editor ref={editor} java={mode === 'java'} code={code} onChange={edit} onRun={runNow} onSave={() => setNaming(title)} away={away} activeLine={line} errorLine={error ? shownRun.errorLine : null} wrong={others} mended={mended} />
+          {error && <div className={`cx-error ${away ? 'away' : ''}`} role="alert"><p><b>{wrongLine}</b><span>{why}</span>{others.length > 0 && <small>Also wrong: line {others.join(', ')}</small>}</p>{!away && <Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label />}</div>}
           {!error && before !== null && mended && <div className="cx-error good" role="status"><p><b>{said}</b></p><button onClick={undoFix}>Undo</button></div>}
           <Blocks java={mode === 'java'} onPick={(s) => editor.current?.insertBlock(s)} onDrag={(x, y) => editor.current?.dragOver(x, y)} onDrop={(x, y, s) => editor.current?.dropBlock(x, y, s)} />
           <div className="cx-actions">
@@ -474,8 +475,8 @@ export default function VisualiserPage() {
         <section className="cx-right">
           <VizPanel plain={plain} java={mode === 'java'} onAnswer={answer} app={{ send: shownRun.waits || now ? press : undefined, now: now ?? undefined, onPlay: shownRun.play ? () => void playIt() : undefined, onStop: stopIt }}
             frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
-            oops={error ? { title: wrongLine, why, bolt: <Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label /> } : undefined}
-            empty={error ? <Bolt big busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} /> : <><b className="cx-press">Press <em>Run</em></b></>}
+            oops={error ? { title: wrongLine, why, away, bolt: away ? undefined : <Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label /> } : undefined}
+            empty={error && !away ? <Bolt big busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} /> : <><b className="cx-press">Press <em>Run</em></b></>}
           />
         </section>
       </div>

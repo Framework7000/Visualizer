@@ -56,7 +56,7 @@ const SKIP = /(^|\/)(tests?|testing\/tests|_pyinstaller|sphinxext|web_backend|in
 const FONT = /DejaVuSans(-Bold|-Oblique|-BoldOblique)?\.ttf$|DejaVuSansMono\.ttf$|(DejaVuSansDisplay|cmr10|cmmi10|cmsy10|cmex10|cmtt10|cmb10|cmss10)\.ttf$/
 // Machine code of one package travels together, in parts of at most 30 MB.
 const PART = 30e6
-function pack(name, files, { skip, keep } = {}) {
+function pack(name, files, { skip, keep, together } = {}) {
   const text = {}, bin = [], raw = []
   for (const [file, data] of files) {
     if (skip?.test(file)) continue
@@ -84,7 +84,8 @@ function pack(name, files, { skip, keep } = {}) {
       bin.push([file, where]); at += d.length
     }
   }
-  fs.writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify({ text, bin }))
+  if (together) together[name] = { text, bin }
+  else fs.writeFileSync(path.join(OUT, `${name}.json`), JSON.stringify({ text, bin }))
   return Object.keys(text).length + bin.length
 }
 
@@ -132,6 +133,26 @@ for (const [k, imports = [k], depends = [], version] of PYPI) {
   pack(k, unzip(await get(w.url, w.digests.sha256)), { skip: ONLY[k], keep: /pyfiglet\/fonts-standard|\.(html|css|js)$/.test(k) ? undefined : k === 'flask' || k === 'werkzeug' ? undefined : /vader_lexicon|emoji.*json|\.flf$/ })
   packages[k] = { name: k, version: info.info.version, file_name: `gn-pack/${k}/${w.filename}`, install_dir: 'site', sha256: w.digests.sha256, package_type: 'package', imports, depends, unvendored_tests: false }
   console.log(k, info.info.version)
+}
+// Many small ones travel together, a few files for all of them: [name, what it needs, version, what you import].
+const DATA = ['numpy', 'pandas', 'scipy', 'scikit-learn', 'joblib'], MORE = {
+  office: [['et-xmlfile', , , ['et_xmlfile']], ['openpyxl', ['et-xmlfile']], ['python-docx', ['lxml', 'typing-extensions'], , ['docx']], ['pypdf', ['typing-extensions'], '5.1.0'], ['PyPDF2', ['typing-extensions']], ['pypng', , , ['png']], ['qrcode', ['pillow', 'pypng', 'typing-extensions'], '7.4.2'], ['python-barcode', ['pillow'], , ['barcode']], ['reportlab', ['pillow', 'charset-normalizer'], '4.2.5']],
+  data: [['imbalanced-learn', [...DATA, 'threadpoolctl'], '0.12.4', ['imblearn']], ['mlxtend', [...DATA, 'matplotlib'], '0.23.1'], ['yellowbrick', [...DATA, 'matplotlib', 'cycler'], '1.5'], ['missingno', ['numpy', 'matplotlib', 'scipy', 'seaborn']], ['squarify', ['matplotlib']], ['pyaml', ['pyyaml'], '24.9.0'], ['scikit-optimize', [...DATA, 'pyaml', 'packaging'], '0.10.2', ['skopt']], ['colorlog', , '6.8.2'], ['mako', ['markupsafe'], '1.3.5'], ['alembic', ['sqlalchemy', 'mako', 'typing-extensions'], '1.13.3'], ['optuna', ['alembic', 'colorlog', 'numpy', 'packaging', 'sqlalchemy', 'tqdm', 'pyyaml'], '3.6.1'], ['hyperopt', ['cloudpickle', 'networkx', 'numpy', 'scipy', 'tqdm', 'six', 'future'], '0.3.0'], ['category-encoders', [...DATA, 'statsmodels', 'patsy'], '2.6.4', ['category_encoders']], ['kneed', ['numpy', 'scipy']], ['emcee', ['numpy'], '3.1.6'], ['einops', , '0.8.0'], ['neat-python', , '0.92', ['neat']]],
+  web: [['bottle'], ['flask-cors', ['flask'], '5.0.0', ['flask_cors']], ['flask-sqlalchemy', ['flask', 'sqlalchemy'], '3.1.1', ['flask_sqlalchemy']], ['flask-login', ['flask'], '0.6.3', ['flask_login']], ['wtforms', ['markupsafe'], '3.1.2'], ['flask-wtf', ['flask', 'wtforms', 'itsdangerous'], '1.2.1', ['flask_wtf']], ['shellingham'], ['typer', ['click', 'rich', 'shellingham', 'typing-extensions'], '0.12.5'], ['fire', ['termcolor']], ['markdown', , '3.7'], ['mistune', , '3.0.2'], ['xmltodict', , '0.14.2'], ['jmespath'], ['marshmallow', ['packaging'], '3.22.0'], ['validators'], ['sentinels', , '1.1.1'], ['mongomock', ['sentinels', 'packaging', 'pytz'], '4.3.0'], ['tenacity', , '9.0.0'], ['cachetools', , '5.5.0']],
+  tools: [['tzdata'], ['types-python-dateutil', , , []], ['arrow', ['python-dateutil', 'tzdata', 'types-python-dateutil'], '1.3.0'], ['schedule'], ['PyJWT', ['ssl'], '2.9.0', ['jwt']], ['fuzzywuzzy'], ['langdetect', ['six']], ['toml'], ['tomli', , '2.0.2'], ['Unidecode', , , ['unidecode']], ['docopt-ng', , , ['docopt']], ['num2words', ['docopt-ng']], ['pygal', , '3.0.5'], ['chess'], ['textdistance'], ['rake-nltk', ['nltk'], , ['rake_nltk']], ['geographiclib'], ['geopy', ['geographiclib'], '2.4.1'], ['anytree'], ['treelib', ['six']], ['bidict'], ['transitions', ['six']], ['colour'], ['webcolors', , '24.8.0'], ['lark'], ['ply'], ['simpleeval'], ['parse'], ['countryinfo', , '0.1.2'], ['astral', ['tzdata']], ['lorem'], ['orderly-set', , '5.2.2', ['orderly_set']], ['deepdiff', ['orderly-set'], '8.0.1'], ['jsonpickle', , '3.3.0'], ['mido', ['packaging'], '1.3.3'], ['platformdirs', , '4.3.6'], ['appdirs'], ['flexcache', ['typing-extensions'], '0.3'], ['flexparser', ['typing-extensions'], '0.3.1'], ['pint', ['platformdirs', 'appdirs', 'flexcache', 'flexparser', 'typing-extensions'], '0.24.3']],
+}
+for (const [group, list] of Object.entries(MORE)) {
+  const together = {}
+  for (const [k, depends = [], version, imports = [k.toLowerCase().replace(/-/g, '_')]] of list) {
+    const info = JSON.parse(await (await fetch(`https://pypi.org/pypi/${k}/${version ? version + '/' : ''}json`)).text())
+    const w = info.urls?.find((u) => u.filename.endsWith('-none-any.whl'))
+    if (!w) { console.log('no wheel:', k, version ?? ''); continue }
+    const id = k.toLowerCase()
+    pack(id, unzip(await get(w.url, w.digests.sha256)), { together, keep: /docx\/templates|reportlab\/(fonts\/Vera|lib|graphics)|countryinfo\/data|langdetect\/profiles|pint\/.*\.txt|yellowbrick.*\.json|sheets?\/|tzdata\/zoneinfo\/|pygal\/(css|js)|barcode\/fonts/, skip: /tzdata\/zoneinfo\/(right|posix)\/|(^|\/)(tests?|docs?|examples?)\// })
+    packages[id] = { name: id, version: info.info.version, file_name: `gn-pack/more-${group}/${id}/${w.filename}`, install_dir: 'site', sha256: w.digests.sha256, package_type: 'package', imports, depends, unvendored_tests: false }
+  }
+  fs.writeFileSync(path.join(OUT, `more-${group}.json`), JSON.stringify(together))
+  console.log('together:', group, Object.keys(together).length, (fs.statSync(path.join(OUT, `more-${group}.json`)).size / 1e6).toFixed(1), 'MB')
 }
 // Word lists for nltk and the small tables seaborn examples use.
 for (const [f, only] of [['corpora/stopwords'], ['tokenizers/punkt_tab', /english|README/], ['taggers/averaged_perceptron_tagger_eng'], ['sentiment/vader_lexicon'], ['corpora/wordnet'], ['corpora/omw-1.4', /citation|README/], ['corpora/names'], ['chunkers/maxent_ne_chunker_tab', /english_ace_multiclass/], ['corpora/words', /en/], ['corpora/movie_reviews', /README|(neg|pos)\/cv0[0-4]/]]) {

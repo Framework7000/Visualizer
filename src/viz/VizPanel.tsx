@@ -117,9 +117,9 @@ export function ShowStage({ frames, tree, index }: { frames: Frame[]; tree: Tree
   )
 }
 
-export interface Oops { title: string; why: string; bolt?: React.ReactNode }
+export interface Oops { title: string; why: string; away?: boolean; bolt?: React.ReactNode }
 function Narration({ frame, index, oops }: { frame?: Frame; index: number; oops?: Oops }) {
-  if (oops) return <div className="cx-note k-oops wrong" role="alert"><span className="cx-kind">{oops.title}</span><div className="cx-note-text"><p title={oops.why}>{oops.why}</p></div>{oops.bolt}</div>
+  if (oops) return <div className={`cx-note k-oops wrong ${oops.away ? 'away' : ''}`} role="alert"><span className="cx-kind">{oops.title}</span><div className="cx-note-text"><p title={oops.why}>{oops.why}</p></div>{oops.bolt}</div>
   const kind = frame?.kind ?? 'start'
   const loop = frame?.loop
   return (

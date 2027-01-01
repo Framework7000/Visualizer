@@ -65,8 +65,10 @@ function ownFiles(base: string, real: typeof fetch): typeof fetch {
     if (!r.ok) throw new Error(`${r.status} ${f}`)
     return r
   }
-  const build = async (name: string) => {
-    const pack = await (await get(`${name}.json`)).json() as Pack
+  const shared = new Map<string, Promise<Record<string, Pack>>>() // small libraries that travel together in one file
+  const build = async (name: string, inside?: string) => {
+    if (inside && !shared.has(name)) shared.set(name, get(`${name}.json`).then((r) => r.json() as Promise<Record<string, Pack>>))
+    const pack = inside ? (await shared.get(name)!)[inside] : await (await get(`${name}.json`)).json() as Pack
     const files: [string, Uint8Array][] = Object.entries(pack.text).map(([n, t]) => [n, bytes(t)])
     const parts = new Map<string, Promise<Uint8Array>>()
     const part = (f: string) => { if (!parts.has(f)) parts.set(f, get(f).then(async (r) => new Uint8Array(await r.arrayBuffer()))); return parts.get(f)! }
@@ -81,8 +83,8 @@ function ownFiles(base: string, real: typeof fetch): typeof fetch {
   }
   return (input, init) => {
     const url = String(input instanceof Request ? input.url : input)
-    const m = /gn-pack\/([\w-]+)\/|\/python_(stdlib)\.zip$/.exec(url)
-    return m ? build(m[1] ?? m[2]) : real(input, init)
+    const m = /gn-pack\/([\w-]+)\/(?:([\w.-]+)\/)?|\/python_(stdlib)\.zip$/.exec(url)
+    return m ? build(m[1] ?? m[3], m[2]) : real(input, init)
   }
 }
 
@@ -166,7 +168,8 @@ async function data(py: Pyodide, code: string, libs: Set<string>, say: Say) {
 async function ready(py: Pyodide, code: string, say: Say): Promise<void> {
   const libs = new Set(JSON.parse(call(py, `gn_engine.needs(_gn_a['code'])`, { code })) as string[])
   if (!libs.size) return
-  if (libs.has('flask')) libs.add('gn_web')
+  libs.add('distutils').add('pkg_resources').add('importlib_metadata') // older libraries still look for these
+  if (libs.has('flask') || libs.has('bottle')) libs.add('gn_web')
   for (let fresh = [...libs]; fresh.length;) { const more = await own(py, fresh); fresh = more.filter((x) => !libs.has(x)); fresh.forEach((x) => libs.add(x)) }
   // these draw charts and tables with something else
   if (libs.has('pandas') && /\.plot|\.hist|boxplot/.test(code)) libs.add('matplotlib')
@@ -193,6 +196,7 @@ async function ready(py: Pyodide, code: string, say: Say): Promise<void> {
       }
     } catch { online = false }
   }
+  if (libs.has('geopy')) py.runPython('import urllib.request as _u\nif not hasattr(_u, "HTTPSHandler"): _u.HTTPSHandler = _u.HTTPHandler')
   await data(py, code, libs, say)
   call(py, `import importlib; importlib.invalidate_caches()`, {})
 }
@@ -205,7 +209,7 @@ export async function runIn(py: Pyodide, code: string, answers: string[], seed: 
   return call(py, `gn_engine.run(_gn_a['code'], _gn_a['answers'], _gn_a['seed'], _gn_a['limit'], presses=_gn_a['presses'])`, { code, answers, seed, limit: HEAVY.test(code) ? 60 : 9, presses })
 }
 // Programs that learn from data may take their time.
-export const HEAVY = /\b(sklearn|torch|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium)\b/
+export const HEAVY = /\b(sklearn|torch|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium|catboost|umap|optuna|skopt|imblearn|mlxtend|pytorch_lightning|lightning|stable_baselines3|spacy|numba)\b/
 
 export const checkIn = (py: Pyodide, code: string): string => call(py, `gn_engine.check(_gn_a['code'])`, { code })
 export async function tryIn(py: Pyodide, code: string, begin: () => void = () => {}): Promise<string> { // does it work? without recording the steps

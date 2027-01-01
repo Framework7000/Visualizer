@@ -4,7 +4,7 @@ import { Completion, CompletionContext, CompletionResult, snippetCompletion } fr
 
 type Names = Record<string, string[]> // module -> "name|kind|(what it takes)|first line of its help"
 let names: Names | null = null, asked = false
-const load = () => {
+export const load = () => {
   if (asked) return
   asked = true
   fetch(new URL('py/names.json', document.baseURI)).then((r) => r.json()).then((d) => { names = d as Names }).catch(() => { asked = false })
@@ -100,7 +100,7 @@ export function suggest(c: CompletionContext, java: boolean): CompletionResult |
   }
   const imp = /^\s*(?:import|from)\s+(?:.*,\s*)?([\w.]*)$/.exec(before)
   if (imp) {
-    const at = imp[1].lastIndexOf('.'), base = imp[1].slice(0, Math.max(0, at)), list = base ? (names?.[base] ?? []).filter((x) => x.split('|')[1] === 'm') : names?.['*'] ?? []
+    const at = imp[1].lastIndexOf('.'), base = imp[1].slice(0, Math.max(0, at)), list = base ? [...new Set([...Object.keys(names ?? {}).filter((k) => k.startsWith(base + '.')).map((k) => k.slice(base.length + 1).split('.')[0]).filter((k) => /^[a-z]/.test(k) && k !== 'ndarray').map((k) => k + '|m'), ...(names?.[base] ?? []).filter((x) => x.split('|')[1] === 'm').map((x) => x.split('|')[0] + '|m')])] : names?.['*'] ?? []
     return { from: c.pos - (imp[1].length - at - 1), options: list.map((x) => { const r = row(x); return { ...r, apply: undefined } }), validFor: keep }
   }
   const from = /^\s*from\s+([\w.]+)\s+import\s+(?:.*[,(]\s*)?(\w*)$/.exec(before)
