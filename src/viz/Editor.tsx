@@ -240,7 +240,8 @@ function enter(v: EditorView): boolean {
   if (completionStatus(v.state) !== 'active') return false
   const at = v.state.selection.main.head, line = v.state.doc.lineAt(at), word = /[\w$]*$/.exec(line.text.slice(0, at - line.from))![0]
   const picked = selectedCompletion(v.state), whole = word.length > 0 && (v.state.doc.toString().match(new RegExp(`(?<![\\w$])${word.replace(/\$/g, '\\$&')}(?![\\w$])`, 'g')) ?? []).length > 1
-  if ((selectedCompletionIndex(v.state) ?? 0) > 0 || (word.length > 1 && picked?.label !== word && !whole && !known(word))) return false
+  const begins = picked?.label === word && /^(for|while|if|elif|def|class|with)$/.test(word) // can never stand alone, so Enter fills in the rest
+  if (begins || (selectedCompletionIndex(v.state) ?? 0) > 0 || (word.length > 1 && picked?.label !== word && !whole && !known(word))) return false
   closeCompletion(v)
   return insertNewlineAndIndent(v)
 }
