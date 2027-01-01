@@ -211,8 +211,9 @@ export default function VisualiserPage() {
       if (mode === 'python' && LISTS.python.some((e) => e.code === code)) { void import('../python/pyodideRunner').then((p) => p.wakePython()); return }
       const mine = job.current
       if (BIG.test(code)) { // big libraries and windows wait for Run; only the mistakes are looked for now
-        const { checkPython } = await import('../python/pyodideRunner')
+        const { checkPython, warmPython } = await import('../python/pyodideRunner')
         const bad = await checkPython(code).catch(() => null)
+        if (!bad) warmPython(code)
         if (job.current === mine) setShownRun(bad ? { ...waiting(code), error: bad.text, errorLine: bad.line } : waiting(code))
         return
       }
@@ -223,6 +224,9 @@ export default function VisualiserPage() {
     }, 1000)
     return () => window.clearTimeout(t)
   }, [code, mode, shownRun.code, show, settle, reset])
+
+  // Python starts quietly a moment after the page opens, so the first Run does not wait for it.
+  useEffect(() => { const t = window.setTimeout(() => void import('../python/pyodideRunner').then((p) => p.wakePython()), 1500); return () => window.clearTimeout(t) }, [])
 
   const { allowed } = useAuth()
   const [plain, setPlain] = useState(false) // only the output, no animation

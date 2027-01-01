@@ -26,8 +26,20 @@ class Now:
     slept = 0.0
     started = 0.0
     full = False
+    hear = None  # the page listens while a long program prints
+    heard = 0.0
     epoch = None  # how a library tells about its training
     whole = []  # names holding a decimal like 87.0
+
+
+class Paper(io.StringIO):
+    """What the program prints. The newest line is also told to the page, so waiting is not silent."""
+    def write(self, text):
+        if Now.hear is not None and _real['monotonic']() - Now.heard > 0.12 and text.strip():
+            Now.heard = _real['monotonic']()
+            with contextlib.suppress(Exception):
+                Now.hear(text.strip().split('\n')[-1][:70])
+        return super().write(text)
 
 
 # ---- input() ----------------------------------------------------------------
@@ -971,6 +983,9 @@ def _count(much, scope):
         return None
 
 
+ADDS = re.compile(r'running|total|sum|epoch_|history', re.I)
+
+
 def marks(scope):
     """The numbers worth watching while something learns: the loss, the score."""
     out = {}
@@ -985,7 +1000,8 @@ def marks(scope):
                     out[k] = float('%.5g' % v)
             except Exception:
                 pass
-    return out
+    plain = {k: v for k, v in out.items() if not ADDS.search(k)}  # a sum that only grows says little
+    return plain or out
 
 
 def code_in(code):
@@ -1004,7 +1020,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     src = tidy(src)
     key = (src, tuple(answers), seed)
     going = bool(presses) and Live.key == key and Live.done == len(presses) - 1
-    buf = Live.buf if going else io.StringIO()
+    buf = Live.buf if going else Paper()
     main = Live.main if going else types.ModuleType('__main__')
     g = main.__dict__
     if not going:
@@ -1085,7 +1101,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
                 raise Stop()
 
     # Which steps to show. "turns" counts the rounds of every loop that is going on.
-    full = 90 if LEARNS.search(src) else 600
+    full, rounds = (90, 1) if LEARNS.search(src) else (600, 2)  # longer programs show this many rounds of a loop in full
     cut = [False]  # some steps were left out
     turns, was_at, hidden, said = {}, {}, [], [0, 0]  # hidden: function calls inside rounds that are jumped over
 
@@ -1099,14 +1115,14 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
         for h in [h for h in mine if not h <= line <= loops[h][0]]:  # a loop is over; if rounds were jumped over, its last one is shown
             n, shown, past = mine.pop(h)
             n -= before == h
-            if n >= 3 and n > shown and not shy and sum(t[0] - 1 for t in mine.values()) <= 1:
+            if n > rounds and n > shown and not shy and sum(t[0] - 1 for t in mine.values()) < rounds:
                 jump(frame, h, n, past=past)
         if line in loops:
             if line in mine and line <= before <= loops[line][0]:
                 mine[line][0] += 1
             else:
                 mine[line] = [1, 0, []]
-            if mine[line][0] in (2, 3) and len(mine[line][2]) < 2:  # the rounds shown in full belong in the curve too
+            if 1 < mine[line][0] <= rounds + 1 and len(mine[line][2]) < rounds:  # the rounds shown in full belong in the curve too
                 mine[line][2].append([mine[line][0] - 1, marks({**g, **frame.f_locals})])
         return sum(t[0] - 1 for t in mine.values())
 
@@ -1125,14 +1141,14 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
         extra = weigh(frame, line)
         told = buf.tell()
         printed, said[0] = told != said[0], told
-        if extra <= 1:
+        if extra < rounds:
             return False
         if shy:
             return True
         mine = turns[id(frame)]
         if line in mine:
             n, t = mine[line][0] - 1, mine[line]
-            if n >= 3 and n > t[1] and (n <= 12 or n >= t[1] * 1.22 or printed and said[1] < 60) and all(mine[h][0] == 1 for h in mine if h < line):
+            if n > rounds and n > t[1] and (n <= 12 or n >= t[1] * 1.22 or printed and said[1] < 60) and all(mine[h][0] == 1 for h in mine if h < line):
                 said[1] += printed
                 t[1] = n
                 jump(frame, line, n, past=t[2])
@@ -1146,7 +1162,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
         return True
 
     def on_call(frame):
-        keep_it = not (Now.full or hidden or shy or any(sum(t[0] - 1 for t in turns.get(id(f), {}).values()) > 1 for f in callers(frame)))
+        keep_it = not (Now.full or hidden or shy or any(sum(t[0] - 1 for t in turns.get(id(f), {}).values()) >= rounds for f in callers(frame)))
         if not keep_it and (Now.full or hidden or len(events) >= full):
             cut[0] = True
             hidden.append(id(frame))
@@ -1564,6 +1580,19 @@ def press(p):
     f = getattr(sys.modules.get('pygame'), '_gn_event', None) or Ui.on
     if Play.on and f:
         f(json.loads(p))
+
+
+def warm(src):
+    """Opens the libraries a program is going to use."""
+    import importlib
+    try:
+        names = {a.name for n in ast.walk(ast.parse(tidy(src))) if isinstance(n, ast.Import) for a in n.names} | {n.module for n in ast.walk(ast.parse(tidy(src))) if isinstance(n, ast.ImportFrom) and n.module and not n.level}
+    except SyntaxError:
+        return
+    for name in names:
+        if name.split('.')[0] in ('torch', 'tensorflow', 'keras', 'sklearn', 'numpy', 'pandas', 'matplotlib', 'scipy', 'torchvision', 'cv2', 'nltk', 'seaborn', 'transformers', 'xgboost', 'lightgbm'):
+            with contextlib.suppress(Exception):
+                importlib.import_module(name)
 
 
 def attempt(src):

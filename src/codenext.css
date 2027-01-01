@@ -349,7 +349,7 @@ html, body, #root { background: var(--page); color: var(--ink); font-family: var
 .cx-bad.away span i { display: none; } .cx-bad.away b { color: var(--gold) !important; background: none; } .cx-error.away b { color: var(--gold); } .k-oops.away { --k: var(--gold); }
 
 /* A program that learns */
-.cx-learning { width: min(100%, 780px); display: grid; gap: 8px; }
+.cx-card.cx-learning { width: min(94%, 860px); margin: 0 auto; justify-self: center; display: grid; gap: 14px; }
 .cx-learning header { display: flex; flex-wrap: wrap; gap: 6px 26px; justify-content: center; }
-.cx-learning header span { display: inline-flex; align-items: baseline; gap: 9px; color: var(--c); } .cx-learning header b { font-size: 15px; font-weight: 800; } .cx-learning header em { font: 700 30px/1.1 'Fira Code Variable', monospace; font-style: normal; color: var(--ink); }
+.cx-learning header span { display: inline-flex; align-items: baseline; gap: 9px; color: var(--c); } .cx-learning header b { font-size: 17px; color: inherit; font-weight: 800; } .cx-learning header em { font: 700 30px/1.1 'Fira Code Variable', monospace; font-style: normal; color: var(--ink); }
 .cx-learning svg { width: 100%; height: auto; overflow: visible; } .cx-learning line { stroke: currentColor; opacity: .09; } .cx-learning path { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; } .cx-learning .under { stroke: none; fill: currentColor; opacity: .13; } .cx-learning circle { fill: currentColor; stroke: var(--bg, #0b0a1a); stroke-width: 3; }

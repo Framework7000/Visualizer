@@ -1,6 +1,6 @@
 // Plays a list of frames like a video. When the voice is on, each step waits
 // for its sentence to finish, so the words always match the picture.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { fireConfetti } from '../lib/confetti'
 import { soundSynth } from '../lib/audio'
 import { hush, say, warmUp } from '../lib/voice'
@@ -32,7 +32,19 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
   })
   const last = Math.max(frames.length - 1, 0)
   const at = Math.min(index, last)
-  const stepMs = 850 / speed
+  // Long programs: the plain steps, and lines that were explained before, go by quickly and without words.
+  const quick = useMemo(() => {
+    const seen = new Map<number, number>()
+    const long = frames.length > 40
+    const again = frames.map((f) => {
+      const n = seen.get(f.line) ?? 0
+      seen.set(f.line, n + 1)
+      return f.line > 0 && (!!f.curve || (long && (n >= 2 || (n >= 1 && f.kind !== 'print') || /^(assign|update|return)$/.test(f.kind))))
+    })
+    return { again, many: again.filter(Boolean).length }
+  }, [frames])
+  const fast = !!quick.again[at]
+  const stepMs = fast ? Math.max(90, Math.min(360, 20000 / quick.many) / speed) : 850 / speed
   const voiceRef = useRef(voice)
   voiceRef.current = voice
   const framesRef = useRef(frames)
@@ -60,9 +72,9 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
       if (done) return
       done = true
       setIndex(at + 1)
-      soundSynth.playStep()
+      if (!fast) soundSynth.playStep()
     }
-    if (!voice || speed > 1) {
+    if (!voice || speed > 1 || fast) {
       const t = window.setTimeout(next, at === 0 ? 250 : stepMs)
       return () => { done = true; window.clearTimeout(t) }
     }
@@ -73,7 +85,7 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
     say(frames[at], () => {
       gap = window.setTimeout(next, Math.max(speed < 1 ? 700 : 220, stepMs - (Date.now() - started)))
     })
-    warmUp(frames.slice(at + 1, at + 5))
+    warmUp(frames.slice(at + 1, at + 5).filter((_, i) => !quick.again[at + 1 + i]))
     const failsafe = window.setTimeout(next, 5000 + note.length * 150)
     return () => {
       done = true
@@ -81,7 +93,7 @@ export function usePlayback(frames: Frame[], celebrate = true): Playback {
       window.clearTimeout(failsafe)
       hush()
     }
-  }, [playing, at, last, stepMs, speed, voice, frames, celebrate])
+  }, [playing, at, last, stepMs, speed, voice, frames, celebrate, fast, quick])
 
   const seek = useCallback((i: number) => {
     hush()

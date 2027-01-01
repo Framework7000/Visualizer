@@ -69,7 +69,7 @@ function fire(why: Error) {
   jobs.clear()
   for (const j of all) { window.clearTimeout(j.timer); j.no(why) }
 }
-function send(what: 'start' | 'run' | 'check' | 'try', code: string, o: RunOptions = {}, limit = 30000): Promise<string> {
+function send(what: 'start' | 'run' | 'check' | 'try' | 'warm', code: string, o: RunOptions = {}, limit = 30000): Promise<string> {
   return new Promise((ok, no) => {
     const id = ++count
     jobs.set(id, { ok, no, say: o.onStatus, limit })
@@ -99,6 +99,15 @@ const alone = () => typeof Worker === 'undefined'
 
 // Starts loading Python quietly, so Run is quick later.
 export const wakePython = () => { if (!alone()) void send('start', '').catch(() => {}) }
+
+// Gets a program's libraries ready while it is still being written.
+let warmed = ''
+export function warmPython(code: string) {
+  const libs = (code.match(/^\s*(?:import|from)\s+.+$/gm) ?? []).sort().join('\n')
+  if (alone() || !libs || libs === warmed) return
+  warmed = libs
+  void send('warm', code).catch(() => { warmed = '' })
+}
 
 export async function runPython(code: string, options: RunOptions = {}): Promise<PyRunResult> {
   try {

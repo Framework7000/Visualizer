@@ -90,7 +90,7 @@ class _Digits(Dataset):
         d = load_digits()
         if self.what not in _told:
             _told.add(self.what)
-            print('(practice data: 1,797 small real handwritten digits stand in for %s)' % self.what)
+            print('(practice data: %s small real handwritten digits stand in for %s)' % ('900' if len(self.shape) == 3 else '1,797', self.what))
         a = np.kron(d.images, np.ones((3, 3)))[:, 1:, 1:]
         a = np.pad(a, ((0, 0), (2, 3), (2, 3)))
         a = (a / 16 * 255).astype(np.uint8)
@@ -98,7 +98,8 @@ class _Digits(Dataset):
             a = np.pad(a, ((0, 0), (2, 2), (2, 2)))
             a = np.stack([a, np.roll(a, 1, 1), a // 2], -1)
         cut = 1437
-        self.a, y = (a[:cut], d.target[:cut]) if train else (a[cut:], d.target[cut:])
+        few = slice(700) if len(self.shape) == 3 else slice(None)  # big pictures: fewer of them, so learning stays quick
+        self.a, y = (a[:cut][few], d.target[:cut][few]) if train else (a[cut:][few][:200 if few.stop else None], d.target[cut:][few][:200 if few.stop else None])
         self.transform, self.target_transform, self.classes = transform, target_transform, self.names
         self.data, self.targets = torch.Tensor(self.a) if len(self.shape) == 2 else self.a, torch.Tensor(y.astype(np.int64)) if len(self.shape) == 2 else y.tolist()
         self.y = y

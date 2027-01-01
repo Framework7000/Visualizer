@@ -232,11 +232,19 @@ export async function runIn(py: Pyodide, code: string, answers: string[], seed: 
   await ready(py, code, say)
   begin()
   say('Watching every step')
+  const p = py as Hands
+  if (p.globals.set) { p.globals.set('_gn_hear', say); py.runPython('import gn_engine\ngn_engine.Now.hear = _gn_hear') }
   return call(py, `gn_engine.run(_gn_a['code'], _gn_a['answers'], _gn_a['seed'], _gn_a['limit'], presses=_gn_a['presses'])`, { code, answers, seed, limit: HEAVY.test(code) ? 60 : 9, presses })
 }
 // Programs that learn from data may take their time.
 export const HEAVY = /\b(sklearn|torch|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium|catboost|umap|optuna|skopt|imblearn|mlxtend|pytorch_lightning|lightning|stable_baselines3|spacy|numba)\b/
 
+// Gets the libraries of a program ready while it is still being written, so Run starts at once.
+export async function warmIn(py: Pyodide, code: string): Promise<string> {
+  await ready(py, code, () => {})
+  call(py, `gn_engine.warm(_gn_a['code'])`, { code })
+  return ''
+}
 export const checkIn = (py: Pyodide, code: string): string => call(py, `gn_engine.check(_gn_a['code'])`, { code })
 export async function tryIn(py: Pyodide, code: string, begin: () => void = () => {}): Promise<string> { // does it work? without recording the steps
   await ready(py, code, () => {})
