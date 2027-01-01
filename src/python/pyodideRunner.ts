@@ -16,6 +16,7 @@ export interface PyRunResult {
   truncated: boolean // only the first part was recorded
   ui?: Look // the window, web page or game of this program
   waits?: boolean // it listens for clicks
+  play?: boolean // it can really be played
   broken?: boolean // Python itself did not start
   ask: string | null // the question of an input() that still needs an answer
   wrong: Mistake[] // every line that cannot work, not only the first
@@ -30,8 +31,8 @@ const STUCK = 'This program was too heavy, so we stopped it. Try smaller numbers
 const none: PyRunResult = { frames: [], tree: [], output: '', images: [], error: null, errorLine: null, truncated: false, ask: null, wrong: [] }
 
 // ---- Talking to the worker ----
-type Reply = { id: number; say?: string; awake?: boolean; done?: string; failed?: string }
-interface Job { since?: number; ok: (v: string) => void; no: (e: Error) => void; say?: (m: string) => void; timer?: number; limit: number }
+type Reply = { id: number; live?: string; say?: string; awake?: boolean; done?: string; failed?: string }
+interface Job { live?: (s: string) => void; since?: number; ok: (v: string) => void; no: (e: Error) => void; say?: (m: string) => void; timer?: number; limit: number }
 let worker: Worker | null = null
 let ready = false // Python has started at least once
 export const pythonReady = () => ready
@@ -47,7 +48,8 @@ function hire(): Worker {
     const m = e.data
     const job = jobs.get(m.id)
     if (!job) return
-    if (m.say) job.say?.(m.say)
+    if (m.live !== undefined) job.live?.(m.live)
+    else if (m.say) job.say?.(m.say)
     else if (m.awake) { ready = true; job.since = Date.now(); job.timer = window.setTimeout(() => fire(new Error(STUCK)), job.limit) }
     else {
       window.clearTimeout(job.timer)
@@ -75,6 +77,17 @@ function send(what: 'start' | 'run' | 'check' | 'try', code: string, o: RunOptio
   })
 }
 
+// Plays a game or window for real. Gives back how to press keys in it and how to stop it.
+export function playPython(code: string, o: RunOptions, show: (now: { ui?: Look; output?: string }) => void, over: (error: Mistake | null) => void): { press: (p: Press) => void; stop: () => void } {
+  const id = ++count
+  let on = true
+  const end = (e: Mistake | null) => { if (on) { on = false; over(e) } }
+  jobs.set(id, { ok: (v) => end((JSON.parse(v) as { error: Mistake | null }).error), no: (e) => end({ text: e.message, line: null }), live: (s) => on && show(JSON.parse(s)), limit: 0 })
+  const w = hire()
+  w.postMessage({ id, do: 'live', base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1 })
+  return { press: (p) => w.postMessage({ id, do: 'press', press: p }), stop: () => { if (on) { on = false; w.postMessage({ id, do: 'quiet' }) } } }
+}
+
 // Without a worker (in tests) Python runs right here.
 let here: Promise<Pyodide> | null = null
 async function direct(what: 'run' | 'check' | 'try', code: string, o: RunOptions): Promise<string> {
@@ -92,7 +105,7 @@ export async function runPython(code: string, options: RunOptions = {}): Promise
     const raw = JSON.parse(await (alone() ? direct('run', code, options) : send('run', code, options, HEAVY.test(code) ? 120000 : 30000))) as RawTrace
     ready = true
     const { frames, tree } = buildFrames(raw, raw.source, options.presses?.at(-1))
-    return { frames, tree, images: raw.images, output: raw.output, ui: raw.ui >= 0 ? JSON.parse(raw.uis[raw.ui]) as Look : undefined, waits: raw.waits, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, wrong: raw.error ? raw.wrong ?? [] : [] }
+    return { frames, tree, images: raw.images, output: raw.output, ui: raw.ui >= 0 ? JSON.parse(raw.uis[raw.ui]) as Look : undefined, waits: raw.waits, play: raw.play, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, wrong: raw.error ? raw.wrong ?? [] : [] }
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e)
     return { ...none, broken: text !== STUCK, error: /^(stopped|This program)/.test(text) ? text : LOAD_ERROR }

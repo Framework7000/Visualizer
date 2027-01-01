@@ -11,3 +11,4 @@ yarn-error.log*
 *.tsbuildinfo
 *.mp4
 public/py
+__pycache__/

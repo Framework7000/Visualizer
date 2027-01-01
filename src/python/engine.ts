@@ -166,6 +166,7 @@ async function data(py: Pyodide, code: string, libs: Set<string>, say: Say) {
 async function ready(py: Pyodide, code: string, say: Say): Promise<void> {
   const libs = new Set(JSON.parse(call(py, `gn_engine.needs(_gn_a['code'])`, { code })) as string[])
   if (!libs.size) return
+  if (libs.has('flask')) libs.add('gn_web')
   for (let fresh = [...libs]; fresh.length;) { const more = await own(py, fresh); fresh = more.filter((x) => !libs.has(x)); fresh.forEach((x) => libs.add(x)) }
   // these draw charts and tables with something else
   if (libs.has('pandas') && /\.plot|\.hist|boxplot/.test(code)) libs.add('matplotlib')
@@ -212,3 +213,15 @@ export async function tryIn(py: Pyodide, code: string, begin: () => void = () =>
   begin()
   return call(py, `gn_engine.attempt(_gn_a['code'])`, { code })
 }
+
+// Plays a game or a window for real: it goes on by itself and hears keys and the mouse.
+type Hands = Pyodide & { runPythonAsync: (c: string) => Promise<unknown>; globals: { get: (n: string) => unknown; set: (n: string, v: unknown) => void } }
+export async function liveIn(py: Pyodide, code: string, answers: string[], seed: number, send: (s: string) => void): Promise<string> {
+  await ready(py, code, () => {})
+  const p = py as Hands
+  p.globals.set('_gn_send', send)
+  p.FS.writeFile('/tmp/gn_live.json', JSON.stringify({ code, answers, seed }))
+  return await p.runPythonAsync(`import json, gn_engine\n_gn_l = json.load(open('/tmp/gn_live.json'))\nawait gn_engine.live(_gn_l['code'], _gn_l['answers'], _gn_l['seed'], _gn_send)`) as string
+}
+export const pressIn = (py: Pyodide, what: unknown) => { const p = py as Hands; p.globals.set('_gn_p', JSON.stringify(what)); py.runPython('gn_engine.press(_gn_p)') }
+export const quietIn = (py: Pyodide) => { py.runPython('gn_engine.Play.on = False') }

@@ -1,8 +1,9 @@
 """Streamlit for CodeNext: the app appears beside the code and runs again after every click, like the real one."""
 import functools
 import hashlib
-import json
+import json as _json
 import sys
+_map = map
 from gn_engine import Ui, gn_sleep
 
 __version__ = '1.40.0'
@@ -94,7 +95,7 @@ def _num(v):
 
 
 def _words(args):
-    return ' '.join(a if isinstance(a, str) else json.dumps(a, default=str, indent=2) if isinstance(a, (dict, list)) else str(a) for a in args)
+    return ' '.join(a if isinstance(a, str) else _json.dumps(a, default=str, indent=2) if isinstance(a, (dict, list)) else str(a) for a in args)
 
 
 def _cell(x):
@@ -115,14 +116,14 @@ def _rows(data):
         data = data.tolist()
     if isinstance(data, dict):
         cols = {k: (list(v) if isinstance(v, (list, tuple)) or hasattr(v, 'tolist') else [v]) for k, v in data.items()}
-        n = max(map(len, cols.values()), default=0)
-        return [''] + list(map(str, cols)), [[str(i)] + [_cell(v[i]) if i < len(v) else '' for v in cols.values()] for i in range(min(n, 200))]
+        n = max(_map(len, cols.values()), default=0)
+        return [''] + list(_map(str, cols)), [[str(i)] + [_cell(v[i]) if i < len(v) else '' for v in cols.values()] for i in range(min(n, 200))]
     rows = list(data)
     if rows and isinstance(rows[0], dict):
         cols = list(rows[0])
-        return [''] + list(map(str, cols)), [[str(i)] + [_cell(r.get(c, '')) for c in cols] for i, r in enumerate(rows[:200])]
+        return [''] + list(_map(str, cols)), [[str(i)] + [_cell(r.get(c, '')) for c in cols] for i, r in enumerate(rows[:200])]
     rows = [r if isinstance(r, (list, tuple)) else [r] for r in rows]
-    return [''] + [str(i) for i in range(max(map(len, rows), default=0))], [[str(i)] + [_cell(v) for v in r] for i, r in enumerate(rows[:200])]
+    return [''] + [str(i) for i in range(max(_map(len, rows), default=0))], [[str(i)] + [_cell(v) for v in r] for i, r in enumerate(rows[:200])]
 
 
 class _Column:
@@ -220,7 +221,7 @@ class Box:
         return text
 
     def json(self, body, expanded=True, **k):
-        return self._add('code', text=body if isinstance(body, str) else json.dumps(body, indent=2, default=str))
+        return self._add('code', text=body if isinstance(body, str) else _json.dumps(body, indent=2, default=str))
 
     # ---- messages
     def _note(kind):
@@ -436,7 +437,7 @@ class Box:
                 data = data.tolist() if hasattr(data, 'tolist') else list(data)
                 lines = {str(i): [float(r[i]) for r in data] for i in range(len(data[0]))} if data and isinstance(data[0], (list, tuple)) else {'value': [float(_num(v)) for v in data]}
                 labels = None
-        n = max(map(len, lines.values()), default=0)
+        n = max(_map(len, lines.values()), default=0)
         return self._add('plot', kind=kind, labels=labels or [str(i) for i in range(n)], lines=lines, h=k.get('height'))
 
     def line_chart(self, data=None, **k):

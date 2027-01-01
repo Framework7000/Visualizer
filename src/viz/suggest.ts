@@ -26,7 +26,7 @@ const open = (label: string, takes: string): Completion['apply'] => (v, _c, from
 const WORDS = 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda match None nonlocal not or pass raise return True try while with yield'.split(' ')
 const piece = (label: string, text: string, detail: string) => snippetCompletion(text, { label, detail, type: 'snippet', boost: 6 })
 const PIECES = [
-  piece('for', 'for ${i} in range(${10}):\n    ${print(i)}', 'loop'), piece('fore', 'for ${item} in ${items}:\n    ${print(item)}', 'loop over a list'),
+  piece('for', 'for ${1:i} in range(${2:10}):\n    ${3:print(i)}', 'loop'), piece('fore', 'for ${item} in ${items}:\n    ${print(item)}', 'loop over a list'),
   piece('while', 'while ${True}:\n    ${pass}', 'loop'), piece('if', 'if ${condition}:\n    ${pass}', 'choice'), piece('ifelse', 'if ${condition}:\n    ${pass}\nelse:\n    ${pass}', 'choice'),
   piece('elif', 'elif ${condition}:\n    ${pass}', 'choice'), piece('else', 'else:\n    ${pass}', 'choice'), piece('def', 'def ${name}(${}):\n    ${pass}', 'function'),
   piece('class', 'class ${Name}:\n    def __init__(self, ${value}):\n        self.${value} = ${value}', 'class'), piece('try', 'try:\n    ${pass}\nexcept ${Exception} as e:\n    print(e)', 'catch a mistake'),
@@ -37,9 +37,9 @@ const PIECES = [
 const J_WORDS = 'abstract boolean break byte case catch char class continue default do double else enum extends false final finally float for if implements import instanceof int interface long new null package private protected public return short static super switch this throw throws true try void while String Math System Integer Double ArrayList HashMap Scanner Arrays Collections Object'.split(' ')
 const J_PIECES = [
   piece('sout', 'System.out.println(${});', 'print'), piece('psvm', 'public static void main(String[] args) {\n    ${}\n}', 'main'), piece('main', 'public static void main(String[] args) {\n    ${}\n}', 'main'),
-  piece('fori', 'for (int ${i} = 0; ${i} < ${10}; ${i}++) {\n    ${}\n}', 'loop'), piece('for', 'for (int ${i} = 0; ${i} < ${10}; ${i}++) {\n    ${}\n}', 'loop'), piece('foreach', 'for (${int} ${x} : ${nums}) {\n    ${}\n}', 'loop over all'),
+  piece('fori', 'for (int ${1:i} = 0; ${1:i} < ${2:10}; ${1:i}++) {\n    ${3:}\n}', 'loop'), piece('for', 'for (int ${1:i} = 0; ${1:i} < ${2:10}; ${1:i}++) {\n    ${3:}\n}', 'loop'), piece('foreach', 'for (${int} ${x} : ${nums}) {\n    ${}\n}', 'loop over all'),
   piece('while', 'while (${condition}) {\n    ${}\n}', 'loop'), piece('if', 'if (${condition}) {\n    ${}\n}', 'choice'), piece('ifelse', 'if (${condition}) {\n    ${}\n} else {\n    ${}\n}', 'choice'),
-  piece('class', 'class ${Name} {\n    ${}\n}', 'class'), piece('int', 'int ${x} = ${0};', 'whole number'), piece('double', 'double ${x} = ${0.0};', 'number'), piece('String', 'String ${word} = "${}";', 'text'), piece('boolean', 'boolean ${ok} = ${true};', 'yes or no'),
+  piece('class', 'class ${Name} {\n    ${}\n}', 'class'), piece('int', 'int ${1:x} = ${2:0};', 'whole number'), piece('double', 'double ${1:x} = ${2:0.0};', 'number'), piece('String', 'String ${word} = "${}";', 'text'), piece('boolean', 'boolean ${ok} = ${true};', 'yes or no'),
 ]
 const of = (s: string) => s.split(' ').map((x) => { const m = /^(\w+)(\(.*\))?$/.exec(x)!; return m[2] ? row(`${m[1]}|f|${m[2]}|`) : row(`${m[1]}|v||`) })
 const J_AFTER: Record<string, Completion[]> = {

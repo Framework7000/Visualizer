@@ -409,6 +409,8 @@ class Misc:
 
 def _wait(most):
     """Time passes: what was planned with after() happens, as long as something is planned."""
+    if getattr(Now, 'live', False):
+        return  # the page keeps the time
     for _ in range(most):
         if not _All.timers or Now.full or not any(w._alive for w in _All.windows):
             break

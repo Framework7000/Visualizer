@@ -110,7 +110,7 @@ for (const [k, p] of Object.entries(lock.packages)) {
 // Only needed for making PDF files or for drawing straight on a web page.
 packages.matplotlib.depends = packages.matplotlib.depends.filter((d) => !['fonttools', 'matplotlib-pyodide'].includes(d))
 if (packages.networkx) packages.networkx.depends = packages.networkx.depends.filter((d) => ['decorator'].includes(d))
-const KEEP = { 'scikit-learn': /\.(css|js|html|rst)$/, 'scikit-image': /\.pyi$/, wordcloud: /\.ttf$|stopwords/, 'lazy-loader': /\.pyi$/, bokeh: /\.(json|html)$/, pygments: /x^/ }
+const KEEP = { 'scikit-learn': /\.(css|js|html|rst)$|(digits|diabetes_data_raw|diabetes_target).*\.gz$/, 'scikit-image': /\.pyi$/, wordcloud: /\.ttf$|stopwords/, 'lazy-loader': /\.pyi$/, bokeh: /\.(json|html)$/, pygments: /x^/ }
 const LEAN = { 'opencv-python': /haarcascade_(?!frontalface_default|eye\.|smile)|\.so\.\d/, scipy: /\/(tests|doc|_examples)\/|datasets\/.*(bz2|dat)$/, 'scikit-image': /\/data\/(?!__init__|_)/, sympy: /\/(benchmarks|tests)\// }
 for (const k of HERE) {
   const p = packages[k]
@@ -122,7 +122,7 @@ for (const k of HERE) {
 // Favourites written in plain Python, from PyPI: [name, what you import, what it needs, a fixed version].
 const PYPI = [['colorama'], ['tabulate'], ['wcwidth'], ['prettytable', , ['wcwidth']], ['seaborn', , ['numpy', 'pandas', 'matplotlib'], '0.13.2'], ['markdown-it-py', ['markdown_it'], ['mdurl'], '3.0.0'], ['mdurl'],
   ['blinker', , , '1.8.2'], ['itsdangerous'], ['werkzeug', , ['markupsafe'], '3.0.3'], ['flask', , ['werkzeug', 'jinja2', 'itsdangerous', 'click', 'blinker'], '3.0.3'],
-  ['sniffio'], ['anyio', , ['sniffio', 'idna', 'typing-extensions'], '4.4.0'], ['starlette', , ['anyio'], '0.37.2'], ['fastapi', , ['starlette', 'pydantic', 'typing-extensions'], '0.111.0'],
+  ['sniffio'], ['anyio', , ['sniffio', 'idna', 'typing-extensions', 'ssl'], '4.4.0'], ['starlette', , ['anyio'], '0.37.2'], ['fastapi', , ['starlette', 'pydantic', 'typing-extensions'], '0.111.0'],
   ['nltk', , ['regex', 'click', 'joblib', 'tqdm', 'sqlite3'], '3.9.1'], ['textblob', , ['nltk'], '0.18.0'], ['vadersentiment', ['vaderSentiment'], []], ['emoji', , ['typing-extensions']], ['pyfiglet'], ['cowsay'], ['pyjokes'], ['humanize'], ['loguru'], ['simpy'], ['tinydb'], ['faker', , ['python-dateutil', 'typing-extensions'], '26.0.0'], ['inflect', , ['more-itertools', 'typeguard'], '7.3.1'], ['typeguard', , ['typing-extensions'], '4.3.0'], ['pytest', ['pytest', '_pytest'], ['pluggy', 'iniconfig', 'packaging'], '8.2.2']]
 const ONLY = { faker: /faker\/providers\/\w+\/(?!en_US|en_GB|en\b|en_IN|en|es|fr_FR|de_DE|hi_IN|la|__init__)[a-z]{2,3}(_[A-Za-z]+)?\// }
 for (const [k, imports = [k], depends = [], version] of PYPI) {

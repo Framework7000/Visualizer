@@ -1,17 +1,23 @@
-import { boot, checkIn, runIn, tryIn } from './engine'
+import { boot, checkIn, liveIn, pressIn, Pyodide, quietIn, runIn, tryIn } from './engine'
 
-type Ask = { id: number; do: 'start' | 'run' | 'check' | 'try'; base: string; code: string; answers: string[]; seed: number; presses?: unknown[] }
+type Ask = { id: number; do: 'start' | 'run' | 'check' | 'try' | 'live' | 'press' | 'quiet'; base: string; code: string; answers: string[]; seed: number; presses?: unknown[]; press?: unknown }
 const post = (m: object) => (self as unknown as Worker).postMessage(m)
 
 let line: Promise<void> = Promise.resolve() // one at a time
+let awake: Pyodide | null = null
 self.onmessage = (e: MessageEvent<Ask>) => {
   const m = e.data
+  if (m.do === 'press') { if (awake) pressIn(awake, m.press); return }
+  if (m.do !== 'live' && awake) quietIn(awake) // whatever was being played stops for the next program
+  if (m.do === 'quiet') return
   line = line.then(async () => {
     const say = (what: string) => post({ id: m.id, say: what })
     try {
-      const py = await boot(m.base, say)
+      const py = awake = await boot(m.base, say)
       const begin = () => post({ id: m.id, awake: true }) // the clock starts when the program does, not while libraries load
-      const done = m.do === 'run' ? await runIn(py, m.code, m.answers, m.seed, say, m.presses, begin) : m.do === 'check' ? (begin(), checkIn(py, m.code)) : m.do === 'try' ? await tryIn(py, m.code, begin) : (begin(), '')
+      const done = m.do === 'run' ? await runIn(py, m.code, m.answers, m.seed, say, m.presses, begin)
+        : m.do === 'live' ? await liveIn(py, m.code, m.answers, m.seed, (s) => post({ id: m.id, live: s }))
+        : m.do === 'check' ? (begin(), checkIn(py, m.code)) : m.do === 'try' ? await tryIn(py, m.code, begin) : (begin(), '')
       post({ id: m.id, done })
     } catch (err) {
       post({ id: m.id, failed: err instanceof Error ? err.message : String(err) })

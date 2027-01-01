@@ -40,6 +40,7 @@ export interface RawTrace {
   uis: string[] // pictures of the program's own window
   ui: number // the last one
   waits: boolean
+  play: boolean
   words: ([number, number, string, string, number, string] | null)[]
   images: string[]
   source: string // the program as it ran, with paste mistakes repaired
@@ -180,7 +181,7 @@ export function buildFrames(raw: RawTrace, source: string, press?: Press): { fra
       push(last, { ...last, out: chars.length }, { note: 'Your turn! Type an answer.', kind: 'ask', ask: raw.ask })
     } else {
       push({ ...last, line: 0, stack: [], node: -1 }, { ...last, out: chars.length, ui: raw.ui, pen: last.pen && ([raw.lines.length, raw.fills.length, ...last.pen.slice(2, 9), raw.words.length, last.pen[10]] as Pen) }, {
-        note: raw.waits && !raw.still ? 'Your turn! Try it.' : raw.still ? 'This program goes on and on, so we stop here.' : raw.truncated ? 'Finished! (Only the first part is shown step by step.)' : 'All done!',
+        note: raw.play ? 'Now play it yourself!' : raw.waits && !raw.still ? 'Your turn! Try it.' : raw.still ? 'This program goes on and on, so we stop here.' : raw.truncated ? 'Finished! (Only the first part is shown step by step.)' : 'All done!',
         kind: 'done',
       })
     }

@@ -6,11 +6,13 @@ import { formatValue, valueWords } from '../lang/interpreter'
 import { Frame, isDict, isObj, StepKind, TreeNode, Value } from '../lang/types'
 import { bare } from '../python/terminal'
 import { trackIds } from './barIds'
+import AppWindow, { Send } from './AppWindow'
 import FitBox from './FitBox'
 import { Links, Pegs } from './Links'
 import { Bars, Chips, Dict, Fork, Grid, Pointer, Shelves, shown, Tree, TurtleView, Vars } from './pieces'
 import { fitOutput, rowsOf } from './outputFit'
 import { Answer, Art, DataTable, Ink, Linked, planOf, Spotlight, trimArt } from './scenes'
+import type { Look as AppLook } from '../python/ui'
 import { Look, looks } from './shapes'
 import { Playback } from './usePlayback'
 
@@ -28,12 +30,14 @@ interface Props {
   empty?: ReactNode
   plain?: boolean // only the output, without the animation
   onAnswer?: (text: string) => void // the program asked something and got this answer
+  app?: AppControls // the program's own window: who hears its clicks
   oops?: Oops // the code has a mistake: said at the end of the steps, or at once when there are none
 }
 
+export interface AppControls { send?: Send; now?: { ui?: AppLook; output?: string }; onPlay?: () => void; onStop?: () => void }
 const INDEX_NAMES = new Set(['i', 'j', 'k', 'idx', 'index', 'pos', 'lo', 'hi', 'low', 'high', 'mid', 'left', 'right', 'start', 'end', 'min_index', 'max_index', 'pivot', 'smallest'])
 
-export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty, oops, plain, onAnswer }: Props) {
+export default function VizPanel({ java = false, frames, tree, images = [], playback, busy, empty, oops, plain, onAnswer, app }: Props) {
   const { index, playing, stepMs } = playback
   valueWords(java)
   const root = useRef<HTMLDivElement>(null)
@@ -53,6 +57,9 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
   }, [plain])
   const all = useMemo(() => frames[frames.length - 1]?.output ?? [], [frames])
   const frame = frames[index] as Frame | undefined
+  const end = index === frames.length - 1
+  const windowed = useMemo(() => frames.some((f) => f.ui), [frames])
+  const playing_ = app?.now // really being played right now
   const ids = useMemo(() => trackIds(frames), [frames])
   const look = useMemo(() => looks(frames), [frames])
   const asking = !busy && !playing && index === frames.length - 1 && frame?.ask !== undefined && onAnswer ? onAnswer : undefined
@@ -82,12 +89,13 @@ export default function VizPanel({ java = false, frames, tree, images = [], play
           ) : !frame ? (
             <div className="cx-busy">{empty}</div>
           ) : (
-            <FitBox watch={index} resetKey={frames} roomy={roomy}>
-              <Stage frame={frame} prev={frames[index - 1]} before={ids[index - 1] ?? {}} frames={frames} index={index} look={look} roomy={roomy} ids={ids[index] ?? {}} tree={tree} hasTurtle={hasTurtle} images={images} last={index === frames.length - 1} />
+            <FitBox watch={playing_ ? 'app' : index} resetKey={playing_ ? 'app' : frames} roomy={roomy}>
+              {windowed && (playing_?.ui ?? frame.ui) && <AppWindow look={(playing_?.ui ?? frame.ui)!} send={playing_ || (end && !playing) ? app?.send : undefined} playing={!!playing_} onPlay={end && !playing ? app?.onPlay : undefined} onStop={app?.onStop} />}
+              {!playing_ && !(windowed && end) && <Stage frame={frame} prev={frames[index - 1]} before={ids[index - 1] ?? {}} frames={frames} index={index} look={look} roomy={roomy} ids={ids[index] ?? {}} tree={tree} hasTurtle={hasTurtle} images={images} last={index === frames.length - 1} app={windowed && !!frame.ui} />}
             </FitBox>
           )}
         </div>
-        <Output lines={busy ? [] : frame?.output ?? []} all={all} fresh={frame?.kind === 'print'} room={box.h} width={box.w} images={[]} onAnswer={asking} />
+        <Output lines={busy ? [] : playing_ ? (playing_.output ?? '').split('\n').filter((l, i, a) => l || i < a.length - 1) : frame?.output ?? []} all={playing_ ? ['', '', ''] : all} fresh={frame?.kind === 'print'} room={box.h} width={box.w} images={[]} onAnswer={asking} />
         <PlayerBar playback={playback} total={frames.length} />
         </>}
       </div>
@@ -140,10 +148,10 @@ function Narration({ frame, index, oops }: { frame?: Frame; index: number; oops?
   )
 }
 
-function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, images, last, look, roomy }: {
+function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, images, last, look, roomy, app }: {
   look: Record<string, Look>; roomy: boolean
   frame: Frame; prev?: Frame; frames: Frame[]; index: number; ids: Record<string, number[]>; before: Record<string, number[]>
-  tree: TreeNode[]; hasTurtle: boolean; images: string[]; last: boolean
+  tree: TreeNode[]; hasTurtle: boolean; images: string[]; last: boolean; app?: boolean
 }) {
   const entries = Object.entries(frame.vars)
   const hot = frame.changed ?? []
@@ -189,6 +197,8 @@ function Stage({ frame, prev, frames, index, ids, before, tree, hasTurtle, image
         if (shape(name) === 'shelves') return <Shelves key={name} name={name} rows={v} hot={p.hot} />
         return shape(name) === 'bars' && !tight ? <Bars key={name} look={look[name]} values={v as number[]} {...p} /> : <Chips key={name} values={v} lights={shape(name) === 'lights'} {...p} />
       })
+  // Beside a window only the plain values are shown, so the window has the room.
+  if (app) return plain.length > 0 ? <Vars items={plain.slice(0, 6)} before={prev?.vars ?? {}} decimals={frame.decimals} round={frame.loop} step={index} hot={hot} pointerColor={color} /> : <></>
   if (nothing) {
     if (frame.output.length > 0) return <>{!!frame.stack?.length && <Calls stack={frame.stack} />}<Spotlight frames={frames} index={index} /></>
     if (frame.stack?.length) return <Calls stack={frame.stack} />

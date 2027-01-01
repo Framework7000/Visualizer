@@ -24,6 +24,7 @@ import { PY_EXAMPLES } from '../python/examples'
 import Editor, { EditorHandle } from '../viz/Editor'
 import { usePlayback } from '../viz/usePlayback'
 import { useAuth } from '../lib/auth'
+import type { Look, Press } from '../python/ui'
 import VizPanel from '../viz/VizPanel'
 import { STARTER_FILES } from './FilesPage'
 
@@ -37,6 +38,8 @@ interface Shown {
   error: string | null
   errorLine: number | null
   engine: 'learn' | 'python' | 'waiting' // waiting = needs the Python engine; press Run
+  waits?: boolean // its window listens for clicks
+  play?: boolean // a game or window that can really be played
   wrong?: number[] // every line that cannot work
   ask?: boolean // stopped at an input()
   unsure?: boolean // the easy engine saw a mistake; real Python has not agreed yet
@@ -85,6 +88,7 @@ function loadOrders(): Record<ModeName, string[]> {
 
 // Programs that come with CodeNext were checked before; anything else is checked by real Python.
 const OURS = new Set([...EXAMPLES, ...CSA, ...COURSES.flatMap((c) => c.lessons)].map((e) => e.code.trim()))
+const BIG = /^\s*(?:import|from)\s+(?:sklearn|torch|torchvision|tensorflow|keras|jax|xgboost|lightgbm|gensim|statsmodels|cv2|skimage|nltk|scipy|transformers|gymnasium|gym|pygame|tkinter|customtkinter|streamlit|gradio|flask|fastapi|uvicorn|spacy|textblob|seaborn|plotly|wordcloud|langchain\w*|openai|anthropic|google|ollama|llama_index|sentence_transformers|huggingface_hub|diffusers|bokeh|altair|sqlalchemy|requests)\b/m
 const LUCKY = /\b(random|randint|choice|shuffle|time|datetime|input|id|hash)\b/
 
 const waiting = (code: string): Shown => ({ code, frames: [], tree: [], images: [], error: null, errorLine: null, engine: 'waiting' })
@@ -175,12 +179,12 @@ export default function VisualiserPage() {
   }, [toast])
 
   // Runs a program in real Python. Java arrives here already translated.
-  const inPython = useCallback(async (text: string, m: ModeName, o: { answers?: string[]; seed?: number; onStatus?: (s: string) => void } = {}): Promise<Shown & { output: string; broken?: boolean }> => {
+  const inPython = useCallback(async (text: string, m: ModeName, o: { answers?: string[]; seed?: number; presses?: Press[]; onStatus?: (s: string) => void } = {}): Promise<Shown & { output: string; broken?: boolean }> => {
     const { runPython } = await import('../python/pyodideRunner')
     const java = m === 'java' ? runJava(text).translation : null
     const raw = await runPython(java?.python ?? text, o)
     const r = java ? { ...raw, ...point(raw, java), errorLine: raw.errorLine ? java.map[raw.errorLine - 1] || null : null } : raw
-    return { code: text, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python', ask: r.ask !== null, output: raw.output, broken: raw.broken, wrong: java ? [] : raw.wrong.flatMap((w) => w.line ?? []) }
+    return { code: text, frames: r.frames, tree: r.tree, images: r.images, error: r.error, errorLine: r.errorLine, engine: 'python', ask: r.ask !== null, waits: raw.waits, play: raw.play, output: raw.output, broken: raw.broken, wrong: java ? [] : raw.wrong.flatMap((w) => w.line ?? []) }
   }, [])
 
   // The easy engine is quick and explains more, but only real Python has the last word.
@@ -206,6 +210,12 @@ export default function VisualiserPage() {
       if (!code.trim()) return
       if (mode === 'python' && LISTS.python.some((e) => e.code === code)) { void import('../python/pyodideRunner').then((p) => p.wakePython()); return }
       const mine = job.current
+      if (BIG.test(code)) { // big libraries and windows wait for Run; only the mistakes are looked for now
+        const { checkPython } = await import('../python/pyodideRunner')
+        const bad = await checkPython(code).catch(() => null)
+        if (job.current === mine) setShownRun(bad ? { ...waiting(code), error: bad.text, errorLine: bad.line } : waiting(code))
+        return
+      }
       const best = await settle(code, mode, easy)
       if (job.current !== mine) return
       if (best === easy || best.ask) setShownRun((now) => (now.unsure ? { ...now, unsure: false } : now))
@@ -216,6 +226,11 @@ export default function VisualiserPage() {
 
   const { allowed } = useAuth()
   const [plain, setPlain] = useState(false) // only the output, no animation
+  const presses = useRef<Press[]>([]) // what was clicked in the program's own window
+  const waitingFor = useRef<Press[]>([])
+  const pressing = useRef(false)
+  const live = useRef<{ press: (p: Press) => void; stop: () => void } | null>(null)
+  const [now, setNow] = useState<{ ui?: Look; output?: string } | null>(null)
   const answers = useRef<string[]>([])
   const seed = useRef(1)
   const start = useCallback(async (only: boolean) => {
@@ -224,6 +239,10 @@ export default function VisualiserPage() {
     setPane('watch')
     addMinutes(0.1)
     answers.current = []
+    presses.current = []
+    live.current?.stop()
+    live.current = null
+    setNow(null)
     seed.current = Math.floor(Math.random() * 1e9)
     checked.current = mode + code
     if (mode !== 'python' && shownRun.engine !== 'python') {
@@ -264,6 +283,38 @@ export default function VisualiserPage() {
     if (plain) playback.seek(r.frames.length - 1)
     else play(Math.min(at, r.frames.length - 1))
   }, [shownRun.frames.length, code, mode, inPython, plain, playback, play])
+
+  // A click in the program's window: that part of the program runs and is noted step by step.
+  const press = useCallback(async (p: Press) => {
+    if (live.current) { live.current.press(p); return }
+    waitingFor.current.push(p)
+    if (pressing.current) return
+    pressing.current = true
+    const mine = job.current
+    while (waitingFor.current.length && job.current === mine) {
+      presses.current = [...presses.current, ...waitingFor.current.splice(0)]
+      const r = await inPython(code, mode, { answers: answers.current, seed: seed.current, presses: presses.current })
+      if (job.current !== mine) break
+      setShownRun(r)
+      playback.seek(r.frames.length - 1)
+    }
+    waitingFor.current = []
+    pressing.current = false
+  }, [code, mode, inPython, playback])
+  // Really playing: the game goes on by itself and hears the keys.
+  const playIt = useCallback(async () => {
+    const { playPython } = await import('../python/pyodideRunner')
+    setNow({ ui: shownRun.frames[shownRun.frames.length - 1]?.ui, output: '' })
+    const me = playPython(code, { answers: answers.current, seed: seed.current }, (x) => setNow((was) => ({ ...was, ...x })), (bad) => {
+      if (live.current !== me) return
+      live.current = null
+      setNow(null)
+      if (bad) setShownRun((was) => ({ ...was, error: bad.text, errorLine: bad.line }))
+    })
+    live.current = me
+  }, [code, shownRun.frames])
+  const stopIt = useCallback(() => { live.current?.stop(); live.current = null; setNow(null) }, [])
+  useEffect(() => stopIt, [code, mode, stopIt])
 
   // The lightning button. It works at any time, also while the program runs: that run is stopped first.
   const [mending, setMending] = useState(false)
@@ -421,7 +472,7 @@ export default function VisualiserPage() {
         </section>
         <Divider />
         <section className="cx-right">
-          <VizPanel plain={plain} java={mode === 'java'} onAnswer={answer}
+          <VizPanel plain={plain} java={mode === 'java'} onAnswer={answer} app={{ send: shownRun.waits || now ? press : undefined, now: now ?? undefined, onPlay: shownRun.play ? () => void playIt() : undefined, onStop: stopIt }}
             frames={shownRun.frames} tree={shownRun.tree} images={shownRun.images} playback={playback} busy={busy}
             oops={error ? { title: wrongLine, why, bolt: <Bolt busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} label /> } : undefined}
             empty={error ? <Bolt big busy={mending} line={shownRun.errorLine} onFix={() => void fixIt()} /> : <><b className="cx-press">Press <em>Run</em></b></>}

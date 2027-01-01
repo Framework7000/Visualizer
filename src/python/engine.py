@@ -1098,6 +1098,10 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
             words_here()
         if 'gensim' in src:
             one_learner()
+        if re.search(r'\bflask\b', src):
+            with contextlib.suppress(Exception):
+                import gn_web
+                gn_web.flask_ready()
         if 'getpass' in src:
             import getpass
             getpass.getpass = lambda prompt='Password: ', stream=None: gn_input(prompt)
@@ -1165,7 +1169,133 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     pictures = figures() if Now.asked is None else []
     return json.dumps({'events': events, 'tree': nodes, 'output': buf.getvalue(), 'error': error, 'ask': Now.asked,
                        'truncated': Now.full, 'still': still, 'lines': Draw.lines, 'fills': Draw.fills, 'words': Draw.words,
-                       'heaps': Heap.all, 'uis': Ui.all, 'ui': final, 'waits': bool(Ui.on) and not error, 'images': pictures, 'source': src, 'wrong': wrong_lines(src)})
+                       'heaps': Heap.all, 'uis': Ui.all, 'ui': final, 'waits': bool(Ui.on) and not error, 'play': not error and Now.asked is None and ('pygame' in sys.modules and Ui.draw is not None and Ui.on is None or bool(getattr(getattr(sys.modules.get('tkinter'), '_All', None), 'timers', None))), 'images': pictures, 'source': src, 'wrong': wrong_lines(src)})
+
+
+# ---- Really playing: a game or a window that goes on by itself --------------------
+PAUSE = re.compile(r'(display\.(flip|update)|\.tick(_busy_loop)?|time\.(wait|delay|sleep)|^sleep|event\.wait|mainloop)$')
+
+
+class Waits(ast.NodeTransformer):
+    """Lets a program breathe: every command that waits hands the page a turn."""
+    def __init__(self, tree):
+        self.slow, self.inside = set(), []
+        known = {}
+        for f in ast.walk(tree):
+            if isinstance(f, ast.FunctionDef):
+                known.setdefault(f.name, []).append(f)
+        while True:
+            n = len(self.slow)
+            for name, fs in known.items():
+                if name not in self.slow and not name.startswith('__') and any(self.waits(c) for f in fs for c in ast.walk(f) if isinstance(c, ast.Call)):
+                    self.slow.add(name)
+            if len(self.slow) == n:
+                break
+
+    def waits(self, c):
+        name = ast.unparse(c.func)
+        return bool(PAUSE.search(name)) or name.split('.')[-1] in self.slow
+
+    def visit_FunctionDef(self, f):
+        slow = f.name in self.slow
+        self.inside.append(slow)
+        self.generic_visit(f)
+        self.inside.pop()
+        return ast.copy_location(ast.AsyncFunctionDef(**{k: getattr(f, k, None) for k in f._fields}), f) if slow else f
+
+    def visit_Lambda(self, f):
+        return f
+
+    visit_ListComp = visit_GeneratorExp = visit_Lambda
+
+    def visit_Call(self, c):
+        self.generic_visit(c)
+        if (not self.inside or self.inside[-1]) and self.waits(c):
+            own = ast.unparse(c.func).split('.')[-1] in self.slow
+            return ast.copy_location(ast.Await(c if own else ast.Call(ast.Name('_gn_beat', ast.Load()), [c, ast.Constant(ast.unparse(c.func).split('.')[-1])], [])), c)
+        return c
+
+
+class Play:
+    on = False
+    hear = None
+
+
+async def live(src, answers, seed, send):
+    import asyncio
+    clock = _real['perf_counter']
+    src = tidy(src)
+    Live.key = None
+    buf, main = io.StringIO(), types.ModuleType('__main__')
+    g = main.__dict__
+    last, sent, flips = [clock()], [0], [0]
+
+    def show():
+        if Ui.draw and Ui.dirty:
+            Ui.dirty = False
+            send(json.dumps({'ui': Ui.draw()}, default=str))
+        if buf.tell() != sent[0]:
+            sent[0] = buf.tell()
+            send(json.dumps({'output': buf.getvalue()[-4000:]}))
+
+    async def beat(value, kind):
+        if not Play.on:
+            raise SystemExit
+        show()
+        if kind == 'mainloop':
+            tk = sys.modules.get('tkinter')
+            while Play.on and tk and any(w._alive for w in tk._All.windows):
+                now = (clock() - start) * 1000
+                for t in sorted([t for t in tk._All.timers if t[0] <= now], key=lambda t: t[:2]):
+                    if t in tk._All.timers:
+                        tk._All.timers.remove(t)
+                        t[2](*t[3])
+                show()
+                await asyncio.sleep(1 / 60)
+            return value
+        if kind in ('flip', 'update'):
+            flips[0] += 1
+            if flips[0] < 2:
+                return value
+        pg = sys.modules.get('pygame')
+        want = max(Now.slept - slept[0], getattr(pg._G, 'wait', 0) if pg and kind.startswith('tick') else 0, 1 / 60 if flips[0] > 1 else 0)
+        flips[0], slept[0] = 0, Now.slept
+        await asyncio.sleep(max(0.001, want - (clock() - last[0])))
+        last[0] = clock()
+        return value
+
+    Draw.reset()
+    Ui.reset()
+    random.seed(seed)
+    Now.answers, Now.asked, Now.full, Now.slept, Now.live = list(answers), None, False, 0.0, True
+    slept = [0.0]
+    start = clock()
+    g.update({'__file__': 'main.py', '__builtins__': builtins, 'input': gn_input, '_gn_beat': beat, '_gn_almost_all': ALMOST_ALL, 'exit': sys.exit, 'quit': sys.exit})
+    Play.on, old, error = True, sys.modules.get('__main__'), None
+    try:
+        tree = ast.parse(src, FILE)
+        code = compile(ast.fix_missing_locations(Waits(tree).visit(tree)), FILE, 'exec', flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        sys.modules['__main__'] = main
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            job = eval(code, g)
+            if job is not None:
+                await job
+    except (SystemExit, Ask):
+        pass
+    except BaseException as e:
+        error = explain(e)
+    finally:
+        Play.on = Now.live = False
+        sys.modules['__main__'] = old
+        Ui.dirty = True
+        show()
+    return json.dumps({'error': error})
+
+
+def press(p):
+    f = getattr(sys.modules.get('pygame'), '_gn_event', None) or Ui.on
+    if Play.on and f:
+        f(json.loads(p))
 
 
 def attempt(src):
