@@ -184,7 +184,7 @@ def one_worker(full=True):
     cft.ThreadPoolExecutor = Pool
     cf.__dict__['ThreadPoolExecutor'] = cf.__dict__['ProcessPoolExecutor'] = Pool
 
-    mp = types.ModuleType('multiprocessing')
+    import multiprocessing as mp  # the real one, with workers that take turns
 
     class Process(threading.Thread):
         exitcode = 0
@@ -222,7 +222,6 @@ def one_worker(full=True):
     mp.current_process = threading.current_thread
     mp.freeze_support = lambda: None
     mp.set_start_method = lambda *a, **k: None
-    sys.modules['multiprocessing'] = mp
 
 
 def own_loop():
@@ -590,6 +589,10 @@ class Ui:
     def reset(cls):
         cls.draw = cls.on = cls.last = None
         cls.again, cls.dirty, cls.all, cls.at = False, True, [], -1
+        for name in ('gn_ai', 'torchvision'):  # says again what is only practice
+            m = sys.modules.get(name)
+            if m is not None:
+                m._told.clear()
         for name in ('tkinter', 'streamlit', 'pygame', 'gradio', 'customtkinter', 'pgzrun'):  # a new window for every run
             for m in [m for m in sys.modules if m == name or m.startswith(name + '.')]:
                 del sys.modules[m]

@@ -147,7 +147,7 @@ async function own(py: Pyodide, wanted: string[]): Promise<string[]> { // return
 // Word lists and tables some libraries expect to find.
 const DATA: [RegExp, string[]][] = [
   [/stopwords/, ['stopwords']], [/word_tokenize|sent_tokenize|punkt|TextBlob|newspaper|\.sentences|sentence/, ['punkt']], [/pos_tag|perceptron|TextBlob|\.tags|noun_phrases|spacy/, ['averaged']],
-  [/vader|SentimentIntensity|sentiment/i, ['vader']], [/wordnet|WordNetLemmatizer|lemmati|Word\(/i, ['wordnet', 'wordnet1', 'omw']], [/corpus import names|names\.words/, ['names']], [/ne_chunk/, ['maxent', 'words', 'averaged']], [/movie_reviews/, ['movie']], [/words\.words|corpus import words/, ['words']],
+  [/vader|SentimentIntensity|sentiment/i, ['vader']], [/wordnet|WordNetLemmatizer|lemma|Word\(/i, ['wordnet', 'wordnet1', 'omw']], [/corpus import names|names\.words/, ['names']], [/ne_chunk/, ['maxent', 'words', 'averaged']], [/movie_reviews/, ['movie']], [/words\.words|corpus import words/, ['words']],
 ]
 async function data(py: Pyodide, code: string, libs: Set<string>, say: Say) {
   const files: string[] = []

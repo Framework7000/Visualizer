@@ -31,6 +31,8 @@ _torch_look = _C.Tensor.__repr__
 def _look(t):
     import sys
     g = getattr(sys.modules.get('__main__'), '__dict__', {})
+    if 'jax' in g or 'jnp' in g:
+        return 'Array(%s, dtype=%s)' % (_np.array2string(t._d, separator=', '), t._d.dtype)
     return _torch_look(t) if 'torch' in g and 'tf' not in g else _show(t)
 
 
