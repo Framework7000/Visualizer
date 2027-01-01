@@ -58,11 +58,13 @@ type Where = [string, number, number][] // [part, from, size]
 interface Pack { text: Record<string, Text>; bin: [string, string | Where][] }
 const bytes = (t: Text): Uint8Array => (typeof t === 'string' ? new TextEncoder().encode(t) : Uint8Array.from(atob(t.b64), (c) => c.charCodeAt(0)))
 
-// Big files lie squeezed beside the site: numpy.json.bin is numpy.json in gzip.
+// Big files lie squeezed beside the site: numpy.json and numpy.wasm.json hold {"gzip": base64}.
 async function opened(f: string, get: typeof fetch = fetch): Promise<Response> {
-  const r = await get(`${f}.bin`)
-  if (!r.ok || !r.body) throw new Error(`${r.status} ${f}`)
-  return new Response(r.body.pipeThrough(new DecompressionStream('gzip')))
+  const r = await get(f.endsWith('.json') ? f : `${f}.json`)
+  if (!r.ok) throw new Error(`${r.status} ${f}`)
+  const text = atob((await r.json() as { gzip: string }).gzip), data = new Uint8Array(text.length)
+  for (let i = 0; i < text.length; i++) data[i] = text.charCodeAt(i)
+  return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')))
 }
 
 // Finds the plain files behind an archive the loader asks for.

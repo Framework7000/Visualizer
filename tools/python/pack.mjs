@@ -172,11 +172,11 @@ if (fs.existsSync(path.join(ROOT, 'tools/python/libs'))) walk(path.join(ROOT, 't
 fs.writeFileSync(path.join(OUT, 'own.json'), JSON.stringify(own))
 if (fs.existsSync(path.join(ROOT, 'tools/python/names.json'))) fs.copyFileSync(path.join(ROOT, 'tools/python/names.json'), path.join(OUT, 'names.json'))
 fs.writeFileSync(path.join(OUT, 'lock.json'), JSON.stringify({ info: lock.info, packages }))
-// Everything big travels squeezed (.bin = gzip) and is opened by the page itself, so no server setting is needed.
+// Everything big travels squeezed, as {"gzip": base64}, and is opened by the page itself, so no server setting is needed.
 let before = 0, after = 0
 for (const f of fs.readdirSync(OUT)) if (/\.(json|wasm)$/.test(f) && !/^(lock|names)\.json$|^pyodide/.test(f)) {
-  const raw = fs.readFileSync(path.join(OUT, f)), small = zlib.gzipSync(raw, { level: 9 })
-  fs.writeFileSync(path.join(OUT, `${f}.bin`), small); fs.rmSync(path.join(OUT, f)); before += raw.length; after += small.length
+  const raw = fs.readFileSync(path.join(OUT, f)), small = JSON.stringify({ gzip: zlib.gzipSync(raw, { level: 9 }).toString('base64') })
+  fs.rmSync(path.join(OUT, f)); fs.writeFileSync(path.join(OUT, f.endsWith('.json') ? f : `${f}.json`), small); before += raw.length; after += small.length
 }
 console.log('squeezed', (before / 1e6).toFixed(0), 'MB to', (after / 1e6).toFixed(0), 'MB')
 fs.writeFileSync(STAMP, mark)
