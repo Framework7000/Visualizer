@@ -4,6 +4,7 @@
 // Python comes with the site (public/py, made by tools/python/pack.mjs). Its own
 // loader expects archives, so they are put together here from the plain files.
 import SOURCE from './engine.py?raw'
+import { FAST } from './fastmath'
 
 export type Pyodide = {
   runPython: (code: string) => unknown
@@ -96,6 +97,22 @@ function ownFiles(base: string, real: typeof fetch): typeof fetch {
   }
 }
 
+// The fast maths core works right inside Python's memory. An old browser simply goes without it.
+let memory: WebAssembly.Memory | undefined
+async function noting<T>(work: () => Promise<T>): Promise<T> { // Python makes its memory while it starts; that one is kept
+  const Real = WebAssembly.Memory
+  WebAssembly.Memory = new Proxy(Real, { construct: (t, a) => { const m = Reflect.construct(t, a) as WebAssembly.Memory; if ((a[0] as WebAssembly.MemoryDescriptor).initial > 99) memory = m; return m } })
+  try { return await work() } finally { WebAssembly.Memory = Real }
+}
+function fastMath(py: Pyodide) {
+  try {
+    const p = py as unknown as { registerJsModule: (n: string, m: object) => void }
+    if (!memory) return
+    const core = new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(FAST), (c) => c.charCodeAt(0))), { env: { memory } })
+    p.registerJsModule('_gn_fastmath', { ...core.exports })
+  } catch { /* numpy does it */ }
+}
+
 let starting: Promise<Pyodide> | null = null
 export function boot(base: string, say: Say = () => {}): Promise<Pyodide> {
   starting ??= (async () => {
@@ -113,8 +130,9 @@ export function boot(base: string, say: Say = () => {}): Promise<Pyodide> {
         s.onerror = () => no(new Error(LOAD_ERROR))
         document.head.appendChild(s)
       })
-      py = await host.loadPyodide!({ indexURL: base, lockFileURL: `${base}lock.json` })
+      py = await noting(() => host.loadPyodide!({ indexURL: base, lockFileURL: `${base}lock.json` }))
     }
+    fastMath(py)
     if (base) home = base
     py.FS.writeFile('/home/pyodide/gn_engine.py', SOURCE)
     py.FS.mkdirTree('/home/pyodide/gn_libs')

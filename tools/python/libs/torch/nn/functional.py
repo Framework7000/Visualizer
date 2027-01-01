@@ -1,5 +1,6 @@
 import math
 import numpy as np
+import gn_fast
 from .. import _core as C
 from .._core import Tensor, _op, _raw
 
@@ -91,8 +92,13 @@ def conv2d(x, w, b=None, stride=1, padding=0, dilation=1, groups=1):
         a, c = x.chunk(groups, 1), w.chunk(groups, 0)
         y = C.cat([conv2d(i, j, None, s, p) for i, j in zip(a, c)], 1)
         return y if b is None else y + b.reshape(1, -1, 1, 1)
-    d = np.pad(x._d, ((0, 0), (0, 0), (p[0],) * 2, (p[1],) * 2)) if any(p) else x._d
     k = w._d.shape[2:]
+    if gn_fast.can(x._d, w._d) and s[0] == s[1] and dilation in (1, (1, 1)) and x._d.shape[2] + 2 * p[0] >= k[0] and x._d.shape[3] + 2 * p[1] >= k[1]:
+        out, go = gn_fast.conv(x._d, w._d, s[0], p)
+        y = _op(out, (x, w), lambda g: go(g, x.requires_grad), 'Convolution')
+        y = y if b is None else y + b.reshape(1, -1, 1, 1)
+        return y.squeeze(0) if one else y
+    d = np.pad(x._d, ((0, 0), (0, 0), (p[0],) * 2, (p[1],) * 2)) if any(p) else x._d
     if d.shape[2] < k[0] or d.shape[3] < k[1]:
         raise RuntimeError("Calculated padded input size per channel: (%d x %d). Kernel size: (%d x %d). Kernel size can't be greater than actual input size" % (*d.shape[2:], *k))
     v = _windows(d, k, s)
@@ -124,6 +130,10 @@ def _pool(name, best):
             x = x.unsqueeze(0)
         if any(p):
             x = pad(x, (p[1], p[1], p[0], p[0]), value=-1e9 if best else 0)
+        if best and gn_fast.can(x._d):
+            out, go = gn_fast.pool(x._d, k, s)
+            y = _op(out, (x,), lambda g: (go(g),), name)
+            return y.squeeze(0) if one else y
         v = _windows(x._d, k, s)
         N, ch, H, W = v.shape[:4]
         f = v.reshape(N, ch, H, W, -1)

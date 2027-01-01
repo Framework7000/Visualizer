@@ -3,6 +3,7 @@ import math
 import sys
 import types
 import numpy as np
+import gn_fast
 
 
 class Optimizer:
@@ -27,6 +28,17 @@ class Optimizer:
                     d = p.grad._d
                     if g.get('weight_decay') and not isinstance(self, AdamW):
                         d = d + g['weight_decay'] * p._d
+                    if isinstance(self, Adam):
+                        q = self.state.setdefault(id(p), {})
+                        t = q.get('t', 0) + 1
+                        if gn_fast.can(p._d, d) and type(self) in (Adam, AdamW) and ('m' not in q or q['m'].__class__ is np.ndarray and q['m'].dtype == np.float32):
+                            if type(self) is AdamW and g['weight_decay'] and p._d.flags.writeable:
+                                p._d *= 1 - g['lr'] * g['weight_decay']
+                            if gn_fast.adam(p._d, d, q, *g['betas'], g['lr'], g['eps'], t):
+                                q['t'] = t
+                                continue
+                            if type(self) is AdamW and g['weight_decay'] and p._d.flags.writeable:
+                                p._d /= 1 - g['lr'] * g['weight_decay']
                     p._d = (p._d - self.move(g, self.state.setdefault(id(p), {}), d, p)).astype(p._d.dtype)
         return loss
 

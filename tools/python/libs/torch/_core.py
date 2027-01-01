@@ -2,6 +2,7 @@
 import builtins
 import math
 import numpy as np
+import gn_fast
 
 float32, float64, float16, bfloat16, int64, int32, int16, int8, uint8 = np.float32, np.float64, np.float16, np.float32, np.int64, np.int32, np.int16, np.int8, np.uint8
 float, double, half, long, int, short, bool = float32, float64, float16, int64, int32, int16, np.bool_
@@ -194,8 +195,12 @@ class Tensor:
             if t._back is not None:
                 for p, q in zip(t._from, t._back(g)):
                     if p.requires_grad and q is not None:
-                        q = _fit(np.asarray(q), p._d.shape)
-                        grads[id(p)] = grads[id(p)] + q if id(p) in grads else q
+                        if q.__class__ is not np.ndarray:
+                            q = np.asarray(q)
+                        if q.shape != p._d.shape:
+                            q = _fit(q, p._d.shape)
+                        n = id(p)
+                        grads[n] = grads[n] + q if n in grads else q
 
     def retain_grad(self):
         self._keep = True
@@ -651,13 +656,14 @@ for _n, _f, _d in [('exp', np.exp, lambda x, y: y), ('log', lambda x: np.log(x),
 Tensor.round = lambda s, decimals=0: Tensor(np.round(s._d, decimals))
 Tensor.isnan = lambda s: Tensor(np.isnan(s._d))
 Tensor.isinf = lambda s: Tensor(np.isinf(s._d))
+Tensor.relu = lambda s, *a, **k: _op(gn_fast.relu(s._d), (s,), lambda g: (gn_fast.relu_back(s._d, g),), 'Relu')
 Tensor.relu_ = Tensor.relu
 
 
 def matmul(a, b):
     x, y = a._d, b._d
     try:
-        out = np.asarray(x @ y)
+        out = np.asarray(gn_fast.matmul(x, y))
     except ValueError:
         raise RuntimeError('mat1 and mat2 shapes cannot be multiplied (%s and %s)' % ('x'.join(map(str, x.shape)), 'x'.join(map(str, y.shape))))
     if out.dtype.kind == 'f' and x.dtype != y.dtype:
@@ -670,7 +676,7 @@ def matmul(a, b):
             return np.expand_dims(g, -1) * y, (np.swapaxes(x, -1, -2) @ np.expand_dims(g, -1)).squeeze(-1)
         if x.ndim == 1:
             return (np.expand_dims(g, -2) @ np.swapaxes(y, -1, -2)).squeeze(-2), np.outer(x, g)
-        return g @ np.swapaxes(y, -1, -2), np.swapaxes(x, -1, -2) @ g
+        return gn_fast.matmul(g, np.swapaxes(y, -1, -2)) if a.requires_grad else None, gn_fast.matmul(np.swapaxes(x, -1, -2), g) if b.requires_grad else None
     return _op(out, (a, b), back, 'Mm')
 
 

@@ -1,4 +1,4 @@
-# needs: numpy
+# needs: gn_fast numpy
 """PyTorch, practice size: real learning with tensors, in the page. No graphics card, small models."""
 import sys as _sys
 import types as _types
