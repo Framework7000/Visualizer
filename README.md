@@ -1,8 +1,10 @@
 # CodeNext by GradeNext
 
-Write real Python and watch it run, one line at a time. Made for grades 2 to 8.
+Write real Python and watch every line run. Made for grades 2 to 12.
 
-Live: https://framework7000.github.io/Visualizer/
+**[Try it live: codenext.gradenext.com](https://codenext.gradenext.com)**
+
+[![Bubble sort running one line at a time in CodeNext](docs/codenext.webp)](https://codenext.gradenext.com)
 
 ## What is inside
 
@@ -14,10 +16,11 @@ Live: https://framework7000.github.io/Visualizer/
 | Web Lab | HTML, CSS and JavaScript with a live preview, plus a small Java practice runner. |
 | Whiteboard, Files, Leaderboard | Plan, save and compare. |
 
-## Two engines, one animation
+## How programs run
 
 1. **Instant engine** (`src/lang`): starts immediately and works offline. Covers variables, loops, `if`, lists, dictionaries, f-strings, functions, recursion, list shortcuts, `random`, `math` and turtle.
-2. **Full Python engine** (`src/python`): real CPython in the browser through [Pyodide](https://pyodide.org). Used for classes, `try`, `lambda`, sets, `input()`, numpy, pandas, matplotlib and everything else. Needs the internet the first time.
+2. **Full Python engine** (`src/python`): real CPython in the browser through [Pyodide](https://pyodide.org). Used for everything the first engine does not know. Its files and about 150 real libraries are packed by `tools/python/pack.mjs` into `public/py` (run by `npm run build`, not stored in git).
+3. **Small practice versions** (`tools/python/libs`): PyTorch, TensorFlow, Keras, the AI libraries, tkinter, Streamlit and pygame, written for this site because the real ones cannot run in a web page.
 
 In the Studio, a program the instant engine does not know is sent to the full engine automatically. Both produce the same `Frame` objects (`src/lang/types.ts`), so everything animates the same way.
 
