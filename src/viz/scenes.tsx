@@ -192,6 +192,21 @@ export function Answer({ onSend }: { onSend: (text: string) => void }) {
 
 // A program that learns: the loss goes down, the score goes up.
 const INKS = ['#FF6AC6', '#2DD4BF', '#FBBF24']
+// The whole story of the training, for the last picture: rounds inside rounds become one line.
+export function whole(frames: Frame[]): Curve | undefined {
+  const all = frames.filter((f) => f.curve)
+  if (!all.length) return undefined
+  if (new Set(all.map((f) => f.curve!.points[0].at + f.line * 1e7)).size === 1) return all[all.length - 1].curve
+  const points: Curve['points'] = []
+  let was = NaN
+  for (const f of all) {
+    const p = f.curve!.points[f.curve!.points.length - 1], main = Object.keys(p).find((k) => k !== 'at')!
+    if (p[main] !== was) points.push({ ...p, at: points.length + 1 })
+    was = p[main]
+  }
+  return points.length > 1 ? { points, total: points.length } : all[all.length - 1].curve
+}
+
 export function Learning({ curve }: { curve: Curve }) {
   const { points, total } = curve, now = points[points.length - 1]
   const names = Object.keys(now).filter((k) => k !== 'at').slice(0, 3)

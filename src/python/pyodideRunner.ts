@@ -5,6 +5,7 @@ import { Frame, TreeNode } from '../lang/types'
 import { buildFrames, RawTrace } from './buildFrames'
 import type { Pyodide } from './engine'
 import type { Look, Press } from './ui'
+import { driveNow, setMade } from '../lib/drive'
 
 export interface PyRunResult {
   frames: Frame[] // step-by-step trace, for the animated visualiser
@@ -31,8 +32,8 @@ const STUCK = 'This program was too heavy, so we stopped it. Try smaller numbers
 const none: PyRunResult = { frames: [], tree: [], output: '', images: [], error: null, errorLine: null, truncated: false, ask: null, wrong: [] }
 
 // ---- Talking to the worker ----
-type Reply = { id: number; live?: string; say?: string; awake?: boolean; done?: string; failed?: string }
-interface Job { live?: (s: string) => void; since?: number; ok: (v: string) => void; no: (e: Error) => void; say?: (m: string) => void; timer?: number; limit: number }
+type Reply = { id: number; live?: string; say?: string; awake?: boolean; done?: string | Uint8Array; failed?: string }
+interface Job { live?: (s: string) => void; since?: number; ok: (v: never) => void; no: (e: Error) => void; say?: (m: string) => void; timer?: number; limit: number }
 let worker: Worker | null = null
 let ready = false // Python has started at least once
 export const pythonReady = () => ready
@@ -55,7 +56,7 @@ function hire(): Worker {
       window.clearTimeout(job.timer)
       jobs.delete(m.id)
       if (m.failed !== undefined) { job.no(new Error(m.failed)); fire(new Error(LOAD_ERROR)) } // Python itself broke: the next program gets a new one
-      else job.ok(m.done ?? '')
+      else job.ok((m.done ?? '') as never)
     }
   }
   w.onerror = (e) => { e.preventDefault(); fire(new Error(LOAD_ERROR)) }
@@ -69,11 +70,11 @@ function fire(why: Error) {
   jobs.clear()
   for (const j of all) { window.clearTimeout(j.timer); j.no(why) }
 }
-function send(what: 'start' | 'run' | 'check' | 'try' | 'warm', code: string, o: RunOptions = {}, limit = 30000): Promise<string> {
+function send<T = string>(what: 'start' | 'run' | 'check' | 'try' | 'warm' | 'take', code: string, o: RunOptions = {}, limit = 30000): Promise<T> {
   return new Promise((ok, no) => {
     const id = ++count
     jobs.set(id, { ok, no, say: o.onStatus, limit })
-    hire().postMessage({ id, do: what, base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, presses: o.presses ?? [] })
+    hire().postMessage({ id, do: what, base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, presses: o.presses ?? [], files: driveNow().files })
   })
 }
 
@@ -84,7 +85,7 @@ export function playPython(code: string, o: RunOptions, show: (now: { ui?: Look;
   const end = (e: Mistake | null) => { if (on) { on = false; over(e) } }
   jobs.set(id, { ok: (v) => end((JSON.parse(v) as { error: Mistake | null }).error), no: (e) => end({ text: e.message, line: null }), live: (s) => on && show(JSON.parse(s)), limit: 0 })
   const w = hire()
-  w.postMessage({ id, do: 'live', base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1 })
+  w.postMessage({ id, do: 'live', base: base(), code, answers: o.answers ?? [], seed: o.seed ?? 1, files: driveNow().files })
   return { press: (p) => w.postMessage({ id, do: 'press', press: p }), stop: () => { if (on) { on = false; w.postMessage({ id, do: 'quiet' }) } } }
 }
 
@@ -113,6 +114,7 @@ export async function runPython(code: string, options: RunOptions = {}): Promise
   try {
     const raw = JSON.parse(await (alone() ? direct('run', code, options) : send('run', code, options, HEAVY.test(code) ? 120000 : 30000))) as RawTrace
     ready = true
+    setMade(raw.files ?? [])
     const { frames, tree } = buildFrames(raw, raw.source, options.presses?.at(-1))
     return { frames, tree, images: raw.images, output: raw.output, ui: raw.ui >= 0 ? JSON.parse(raw.uis[raw.ui]) as Look : undefined, waits: raw.waits, play: raw.play, truncated: raw.truncated, ask: raw.ask, error: raw.error?.text ?? null, errorLine: raw.error?.line ?? null, wrong: raw.error ? raw.wrong ?? [] : [] }
   } catch (e) {
@@ -120,6 +122,9 @@ export async function runPython(code: string, options: RunOptions = {}): Promise
     return { ...none, broken: text !== STUCK, error: /^(stopped|This program)/.test(text) ? text : LOAD_ERROR }
   }
 }
+
+// A file the program wrote.
+export const takeFile = async (name: string): Promise<Blob> => new Blob([await send<Uint8Array>('take', name) as BlobPart])
 
 // Only asks "is this correct Python?".
 export async function checkPython(code: string): Promise<{ text: string; line: number | null } | null> {

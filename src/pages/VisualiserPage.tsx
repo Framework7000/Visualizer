@@ -6,6 +6,7 @@ import Picker, { Choice } from '../components/Picker'
 import { OutputMark } from '../components/RunIcons'
 import Bolt from '../components/Bolt'
 import Divider from '../components/Divider'
+import Side, { DropAnywhere, lastTab, Tab } from '../components/Side'
 import Shortcuts from '../components/Shortcuts'
 import { EXAMPLES } from '../lang/examples'
 import { run } from '../lang/interpreter'
@@ -16,6 +17,7 @@ import { point, runJava } from '../java/run'
 import { COURSES, courseOf, findLesson } from '../lessons/data'
 import { markWatched, useWatched } from '../lib/lessons'
 import { saveFile } from '../lib/files'
+import { copyText, useDrive } from '../lib/drive'
 import { buildShareUrl, loadCode, ModeName, readSharedState, saveCode } from '../lib/prefs'
 import { firstValue, fixCode, fixLive, whatChanged } from '../lib/fix'
 import { plain as inWords } from '../lib/plain'
@@ -199,9 +201,13 @@ export default function VisualiserPage() {
     return same || LUCKY.test(text) ? easy : real
   }, [inPython])
 
-  // While typing, get the steps ready after a short pause.
+  // While typing, get the steps ready after a short pause. New files count too: now the program may find its data.
   const checked = useRef('')
+  const [side, setSide] = useState<Tab | null>(lastTab)
+  const { turn } = useDrive()
+  const turned = useRef(turn)
   useEffect(() => {
+    if (turned.current !== turn) { turned.current = turn; if (/open\(|read_|load|import|Path|listdir|glob/.test(code) && shownRun.error) checked.current = '' }
     if (code === shownRun.code && checked.current === mode + code) return
     const t = window.setTimeout(async () => {
       const easy = mode !== 'python' ? quick(code, mode === 'java') : waiting(code)
@@ -223,7 +229,7 @@ export default function VisualiserPage() {
       else { job.current++; setShownRun(best); reset() }
     }, 1000)
     return () => window.clearTimeout(t)
-  }, [code, mode, shownRun.code, show, settle, reset])
+  }, [code, mode, shownRun.code, show, settle, reset, turn]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Python starts quietly a moment after the page opens, so the first Run does not wait for it.
   useEffect(() => { const t = window.setTimeout(() => void import('../python/pyodideRunner').then((p) => p.wakePython()), 1500); return () => window.clearTimeout(t) }, [])
@@ -373,12 +379,7 @@ export default function VisualiserPage() {
   }
 
   async function share() {
-    try {
-      await navigator.clipboard.writeText(buildShareUrl({ mode, code }))
-      setToast('Link copied. Anyone who opens it gets this code.')
-    } catch {
-      setToast('Copying was blocked by the browser')
-    }
+    setToast(await copyText(buildShareUrl({ mode, code })) ? 'Link copied. Anyone who opens it gets this code.' : 'Copying was blocked by the browser')
   }
 
   function save(e: React.FormEvent) {
@@ -461,7 +462,10 @@ export default function VisualiserPage() {
           <button className={pane === 'watch' ? 'on' : ''} onClick={() => setPane('watch')}>Watch</button>
         </div>
       </div>
-      <div className="cx-window">
+      <div className="cx-window cx-room">
+      <Side tab={side} onTab={setSide} code={code} java={mode === 'java'} frame={fresh ? frame : undefined} say={setToast} note={toast} onUse={(s) => { setPane('code'); if (window.innerWidth <= 940) setSide(null); editor.current?.insertBlock(s) }}
+        onOpen={(text, name) => { setCourse(null); open({ mode: /\bpublic (static|class)\b/.test(text) ? 'java' : 'python', code: text, title: name }); setPane('code') }}
+        onLine={(n) => { setPane('code'); if (window.innerWidth <= 940) setSide(null); editor.current?.goTo(n) }} onFind={() => { setPane('code'); if (window.innerWidth <= 940) setSide(null); window.setTimeout(() => editor.current?.find(), 30) }} />
       <div className={`cx-body show-${pane}`}>
         <section className="cx-left">
           <Editor ref={editor} java={mode === 'java'} code={code} onChange={edit} onRun={runNow} onSave={() => setNaming(title)} away={away} activeLine={line} errorLine={error ? shownRun.errorLine : null} wrong={others} mended={mended} />
@@ -471,6 +475,7 @@ export default function VisualiserPage() {
           <div className="cx-actions">
             <button className="cx-run" onClick={runNow} disabled={!!busy}><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4l15 8-15 8z" /></svg>{busy ? 'Working…' : 'Run'}</button>
             <button className={`cx-run ghost ${plain ? 'on' : ''}`} onClick={() => void start(true)} disabled={!!busy} aria-pressed={plain} title="See the output without the animation"><OutputMark />Output</button>
+            <button className="cx-run ghost cx-files-btn" onClick={() => setSide('files')}><Icon name="files" size={18} />Files</button>
             {upNext && atEnd && <button className="cx-run ghost" onClick={() => open({ mode: upNext.mode, code: upNext.code, title: upNext.title })}>Next: {upNext.title}</button>}
             {original && original.code !== code && <button className="cx-text-btn" onClick={() => open({ code: original.code, title: original.title })}>Reset example</button>}
           </div>
@@ -485,6 +490,7 @@ export default function VisualiserPage() {
         </section>
       </div>
       </div>
+      <DropAnywhere say={setToast} onDone={() => setSide('files')} />
       {keys && <Shortcuts onClose={() => setKeys(false)} />}
       {naming !== null && (
         <div className="cx-find-back" onClick={() => setNaming(null)}>
@@ -494,7 +500,7 @@ export default function VisualiserPage() {
           </form>
         </div>
       )}
-      {toast && <div className="cx-toast" role="status">{toast}</div>}
+      {toast && side !== 'files' && <div className="cx-toast" role="status">{toast}</div>}
     </div>
   )
 }

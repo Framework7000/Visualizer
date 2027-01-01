@@ -11,7 +11,7 @@ export type Pyodide = {
   loadPackage: (names: string[], opts?: object) => Promise<unknown>
   loadPackagesFromImports: (code: string, opts?: object) => Promise<unknown>
   globals: { get: (name: string) => unknown }
-  FS: { writeFile: (path: string, data: string | Uint8Array) => void; mkdirTree: (path: string) => void }
+  FS: { writeFile: (path: string, data: string | Uint8Array) => void; mkdirTree: (path: string) => void; readFile: (path: string) => Uint8Array; unlink: (path: string) => void }
 }
 type Say = (what: string) => void
 type Host = typeof globalThis & { loadPyodide?: (o: object) => Promise<Pyodide>; importScripts?: (u: string) => void }
@@ -191,8 +191,23 @@ async function data(py: Pyodide, code: string, libs: Set<string>, say: Say) {
   } catch { /* the program says what is missing */ } }))
 }
 
+// The learner's files lie in /drive. Every run gets its own copy of them in /content.
+export interface Carried { name: string; at: number; data: Blob }
+const carried = new Map<string, number>()
+export async function bring(py: Pyodide, files: Carried[]): Promise<void> {
+  const now = new Set(files.map((f) => f.name))
+  for (const n of [...carried.keys()]) if (!now.has(n)) { carried.delete(n); try { py.FS.unlink(`/drive/${n}`) } catch { /* gone already */ } }
+  for (const f of files) {
+    if (carried.get(f.name) === f.at) continue
+    const at = `/drive/${f.name}`
+    try { py.FS.mkdirTree(at.slice(0, at.lastIndexOf('/'))); py.FS.writeFile(at, new Uint8Array(await f.data.arrayBuffer())); carried.set(f.name, f.at) } catch { /* the program says what is missing */ }
+  }
+}
+const isMine = (lib: string) => [...carried.keys()].some((n) => n === `${lib}.py` || n.startsWith(`${lib}/`) && n.endsWith('.py'))
+
 async function ready(py: Pyodide, code: string, say: Say): Promise<void> {
   const libs = new Set(JSON.parse(call(py, `gn_engine.needs(_gn_a['code'])`, { code })) as string[])
+  libs.forEach((l) => isMine(l) && libs.delete(l))
   if (!libs.size) return
   libs.add('distutils').add('pkg_resources').add('importlib_metadata') // older libraries still look for these
   if (libs.has('flask') || libs.has('bottle')) libs.add('gn_web')

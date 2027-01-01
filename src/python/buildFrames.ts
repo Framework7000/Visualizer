@@ -34,6 +34,7 @@ export interface RawEvent {
 }
 
 export interface RawTrace {
+  files?: { name: string; size: number }[] // what the program wrote
   events: RawEvent[]
   tree: TreeNode[]
   output: string

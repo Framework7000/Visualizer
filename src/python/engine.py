@@ -1317,10 +1317,11 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
     error, still, loop, policy = None, False, None, None
     before = {n: sys.modules.get(n) for n in ('__main__',)}
     old = (sys.stdin, sys.argv, os.getcwd(), sys.getrecursionlimit())
-    folder = '/tmp/run'
+    folder = DESK
     if not going:
-        shutil.rmtree(folder, ignore_errors=True)
-    os.makedirs(folder, exist_ok=True)
+        desk()
+    plain_open = builtins.open
+    builtins.open = near(plain_open)
     try:
         if going:
             starts, code, loops = Live.starts, Live.code, Live.loops
@@ -1416,6 +1417,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
             sys.modules[n] = m
         sys.stdin, sys.argv = old[0], old[1]
         os.chdir(old[2])
+        builtins.open = plain_open
         sys.setrecursionlimit(old[3])
         if policy is not None:
             asyncio.set_event_loop_policy(policy)
@@ -1448,7 +1450,7 @@ def run(src, answers, seed, limit=9.0, most=2500, presses=()):
         e['node'] = new.get(e['node'], -1)
         e.pop('keep', None)
     events = chosen
-    return json.dumps({'events': events, 'tree': nodes, 'output': buf.getvalue(), 'error': error, 'ask': Now.asked,
+    return json.dumps({'events': events, 'tree': nodes, 'output': buf.getvalue(), 'files': made(), 'error': error, 'ask': Now.asked,
                        'truncated': Now.full, 'still': still, 'lines': Draw.lines, 'fills': Draw.fills, 'words': Draw.words,
                        'heaps': Heap.all, 'uis': Ui.all, 'ui': final, 'waits': bool(Ui.on) and not error, 'play': not error and Now.asked is None and ('pygame' in sys.modules and Ui.draw is not None and Ui.on is None or bool(getattr(getattr(sys.modules.get('tkinter'), '_All', None), 'timers', None))), 'images': pictures, 'source': src, 'wrong': wrong_lines(src)})
 
@@ -1580,6 +1582,66 @@ def press(p):
     f = getattr(sys.modules.get('pygame'), '_gn_event', None) or Ui.on
     if Play.on and f:
         f(json.loads(p))
+
+
+# ---- Files: the program lies in /content, with a copy of everything the learner brought ----
+DESK, DRIVE = '/content', '/drive'
+Given = {}  # name -> (size, time) of those copies
+
+
+def desk():
+    """A tidy folder for the next program."""
+    Given.clear()
+    os.makedirs(DESK, exist_ok=True)
+    for name in os.listdir(DESK):
+        path = os.path.join(DESK, name)
+        with contextlib.suppress(OSError):
+            shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.unlink(path)
+    for root, _, names in os.walk(DRIVE):
+        for name in names:
+            at = os.path.join(root, name)
+            rel = os.path.relpath(at, DRIVE)
+            to = os.path.join(DESK, rel)
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            if os.path.getsize(at) > 3e7:
+                os.symlink(at, to)  # a big one is only pointed at
+            else:
+                shutil.copy2(at, to)
+            st = os.stat(to)
+            Given[rel] = (st.st_size, st.st_mtime)
+    if DESK not in sys.path:
+        sys.path.append(DESK)
+    for name, m in list(sys.modules.items()):  # the learner's own modules are read again
+        if str(getattr(m, '__file__', None) or '').startswith(DESK + '/'):
+            del sys.modules[name]
+    __import__('importlib').invalidate_caches()
+
+
+def made():
+    """What the program wrote."""
+    out = []
+    for root, dirs, names in os.walk(DESK):
+        dirs[:] = [d for d in dirs if not d.startswith(('.', '__'))]
+        for name in names:
+            at = os.path.join(root, name)
+            rel = os.path.relpath(at, DESK)
+            with contextlib.suppress(OSError):
+                st = os.stat(at)
+                if not name.startswith('.') and Given.get(rel) != (st.st_size, st.st_mtime) and len(out) < 200:
+                    out.append({'name': rel, 'size': st.st_size})
+    return sorted(out, key=lambda f: f['name'])
+
+
+def near(plain):
+    """open() that also finds C:/Users/me/data.csv when data.csv was brought."""
+    def open(file, mode='r', *a, **k):
+        if Given and isinstance(file, (str, os.PathLike)) and not set(str(mode)) & set('wax') and not os.path.exists(file):
+            name = re.split(r'[\\\\/]', os.fspath(file))[-1]
+            hit = next((g for g in Given if g.split('/')[-1] == name), None)
+            if name and hit:
+                file = os.path.join(DESK, hit)
+        return plain(file, mode, *a, **k)
+    return open
 
 
 def warm(src):

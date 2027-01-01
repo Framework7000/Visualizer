@@ -18,6 +18,8 @@ export interface EditorHandle {
   dropBlock: (x: number, y: number, snippet: string) => void
   selectAll: () => void
   focus: () => void
+  goTo: (line: number) => void
+  find: () => void
 }
 
 interface Props {
@@ -182,6 +184,8 @@ export default forwardRef<EditorHandle, Props>(function Editor({ code, onChange,
   useImperativeHandle(ref, () => ({
     selectAll() { const v = view.current!; v.focus(); v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } }) },
     focus: () => view.current?.focus(),
+    goTo(n) { const v = view.current!, l = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, n))); v.dispatch({ selection: { anchor: l.to }, effects: EditorView.scrollIntoView(l.from, { y: 'center' }) }); v.focus() },
+    find() { const v = view.current!; v.focus(); openSearchPanel(v) },
     dragOver: (x, y) => setGap(gapAt(x, y)),
     dropBlock(x, y, snippet) {
       const at = gapAt(x, y)

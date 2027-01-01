@@ -90,7 +90,7 @@ export function plain(error: string, line = ''): string {
     case 'ModuleNotFoundError': { const m = /'([\w.]+)'/.exec(text)?.[1]; return m ? `The library "${m}" is not here. Check how its name is spelled.` : text }
     case 'ImportError': return (r = /cannot import name '(\w+)' from '([\w.]+)'/.exec(text)) ? `The library ${r[2]} has no "${r[1]}".` : text
     case 'RecursionError': return 'The function keeps calling itself and never stops.'
-    case 'FileNotFoundError': return 'That file does not exist here.'
+    case 'FileNotFoundError': { const f = /: '([^']+)'/.exec(text)?.[1].split(/[\\/]/).pop(); return f ? `There is no file called ${f}. Drop it on this page.` : 'That file does not exist here.' }
     case 'AssertionError': return text ? `The check failed: ${text}` : 'The check on this line is not true.'
     case 'OverflowError': return 'This number got too big.'
     case 'StopIteration': return 'There is nothing left to take.'
